@@ -5580,23 +5580,49 @@ export default class WaveTopBarExtension extends Extension {
 
         if (this._strutActor) {
             this._strutActor.set_position(monitor.x, monitor.y);
-            this._strutActor.set_size(monitor.width, this._strutReserved ? barHeight : 0);
+            // Do not snap the height while a show/hide transition is driving
+            // it; otherwise the work area (and the maximized windows) would
+            // jump every time a monitor or bar-height change lands mid-animation.
+            const animating = this._strutActor.get_transition('height') !== null;
+            const strutHeight = animating
+                ? this._strutActor.height
+                : (this._strutReserved ? barHeight : 0);
+            this._strutActor.set_size(monitor.width, strutHeight);
         }
 
         Main.layoutManager._queueUpdateRegions();
     }
 
-    _setStrutReserved(reserved) {
-        if (this._strutReserved === reserved)
-            return;
-
+    // Reserve (or release) the work-area space taken by the bar.
+    // When `duration` is non-zero the strut height is animated; the shell
+    // updates struts on every allocation change, so maximized windows grow
+    // and shrink at exactly the same pace as the bar slides in/out. This
+    // keeps the window edge glued to the bar and avoids leaving a strip of
+    // wallpaper visible while the window catches up after the animation.
+    _setStrutReserved(reserved, duration = 0) {
         this._strutReserved = reserved;
 
         const monitor = Main.layoutManager.primaryMonitor;
-        if (this._strutActor && monitor) {
-            const barHeight = this._barHeight || 26;
-            this._strutActor.set_position(monitor.x, monitor.y);
-            this._strutActor.set_size(monitor.width, reserved ? barHeight : 0);
+        if (!this._strutActor || !monitor)
+            return;
+
+        const barHeight = this._barHeight || 26;
+        const targetHeight = reserved ? barHeight : 0;
+
+        this._strutActor.remove_all_transitions();
+        this._strutActor.set_position(monitor.x, monitor.y);
+
+        if (duration > 0) {
+            this._strutActor.set_size(monitor.width, this._strutActor.height);
+            this._strutActor.ease({
+                height: targetHeight,
+                duration,
+                mode: reserved
+                    ? Clutter.AnimationMode.EASE_OUT_QUAD
+                    : Clutter.AnimationMode.EASE_IN_QUAD,
+            });
+        } else {
+            this._strutActor.set_size(monitor.width, targetHeight);
         }
 
         Main.layoutManager._queueUpdateRegions();
@@ -5982,9 +6008,9 @@ export default class WaveTopBarExtension extends Extension {
 
         this._isBarHidden = false;
 
-        // Reserve the space *before* sliding the bar in, so maximized windows
-        // are pushed down instead of being covered during the animation.
-        this._setStrutReserved(true);
+        // Animate the reserved space together with the bar so maximized
+        // windows are pushed down at the same speed the bar slides in.
+        this._setStrutReserved(true, 180);
 
         this._topBar.remove_all_transitions();
         this._topBar.ease({
@@ -6013,6 +6039,12 @@ export default class WaveTopBarExtension extends Extension {
 
         this._isBarHidden = true;
         this._clearButtonsHover();
+
+        // Release the reserved space with the same duration/easing as the
+        // bar's slide-out, so the maximized window expands in sync instead
+        // of leaving an empty strip until the animation finishes.
+        this._setStrutReserved(false, 200);
+
         this._topBar.remove_all_transitions();
         this._topBar.ease({
             y: targetY,
@@ -6020,9 +6052,10 @@ export default class WaveTopBarExtension extends Extension {
             duration: 200,
             mode: Clutter.AnimationMode.EASE_IN_QUAD,
             onStopped: () => {
-                // Only release the reserve if the bar is still meant to be
-                // hidden (the user may have re-revealed it mid-animation).
-                if (this._isBarHidden)
+                // Safety net: if the release transition was interrupted while
+                // the bar is meant to stay hidden, finish it instantly.
+                if (this._isBarHidden && this._strutActor &&
+                    this._strutActor.get_transition('height') === null)
                     this._setStrutReserved(false);
             },
         });

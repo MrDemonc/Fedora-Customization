@@ -97,6 +97,53 @@ You can also pass arguments directly for automated scripts:
 
 ---
 
+## 🎨 Fedora Personalization (`fedora-setup.sh`)
+
+`fedora-setup.sh` is a companion script that prepares a fresh **Fedora + GNOME** desktop. It is safe to re-run and backs up files before replacing them.
+
+```bash
+# Interactive menu
+./fedora-setup.sh
+
+# Or run everything automatically
+./fedora-setup.sh all
+
+# Run it without cloning the repository
+curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/fedora-setup.sh | bash
+```
+
+What it does:
+
+- **Checks the current GNOME extensions** (state and GNOME Shell compatibility), and offers to install/update `MyTopBar` + `MyDock` when they are missing.
+- **Papirus-Dark icons** via `papirus-icon-theme`, with an upstream fallback and automatic `prefer-dark` color scheme.
+- **Wallpapers**: copies the repository's `wallpapers/` folder to `~/Pictures/wallpaper` (localized as `~/Imágenes/wallpaper` on Spanish systems) and sets the file named `Default.*` as the desktop background.
+- **JetBrainsMono Nerd Font v3.5.1** from the official Nerd Fonts release, installed in `~/.local/share/fonts`. It is used **only by the terminal**, in **Bold 10 pt** (Ptyxis, GNOME Terminal and kitty); the desktop monospace font is left untouched.
+- **Super opens the application grid** instead of the workspace overview. This uses the small [`Start Overlay in Application View`](https://extensions.gnome.org/extension/5040/start-overlay-in-application-view/) extension, because GNOME cannot bind a modifier-only key through GSettings.
+- **Super+S switches to the next workspace** and **Super+Shift+S to the previous one**. Quick Settings is moved to `Super+Q` so it does not steal the shortcut.
+- **Omarchy-inspired shell**:
+  - [Starship](https://starship.rs/) prompt with Omarchy's theme.
+  - Persistent command history shared between terminals, with arrow-key prefix search.
+  - Case-insensitive file/directory completion and globbing.
+  - Tab completion that cycles through candidates.
+  - Omarchy aliases (`..`, `...`, `....`, eza `ls`, git shortcuts, `mkcd`, `ff`, `open`...).
+  - `fzf`, `zoxide`, `eza`, `bat`, `ripgrep` and `fd` integrations.
+
+Commands:
+
+```bash
+./fedora-setup.sh check          # Diagnose GNOME/extensions only
+./fedora-setup.sh icons          # Papirus-Dark
+./fedora-setup.sh wallpaper      # Copy wallpapers and set Default.*
+./fedora-setup.sh font           # JetBrainsMono Nerd Font
+./fedora-setup.sh keybindings    # Super / workspace shortcuts
+./fedora-setup.sh shell          # Starship + Bash environment
+./fedora-setup.sh restore        # Restore GNOME keybindings
+```
+
+The keybinding changes can be undone with `./fedora-setup.sh restore`. The first time the application-view extension is installed, **log out and back in** so GNOME Shell loads it. Shell files live in `~/.bashrc.d/` and `~/.config/starship.toml`; the Readline settings are added inside a clearly marked block in `~/.inputrc`. Terminal fonts are written to Ptyxis' GSettings, GNOME Terminal profiles and `~/.config/kitty/kitty.conf`.
+
+---
+
 ## ⚙️ Configuration & Preferences
 
 Open the graphical settings panels anytime with:
@@ -119,6 +166,8 @@ Open the graphical settings panels anytime with:
 Demonc-extencions/
 ├── README.md              # Main suite documentation
 ├── install.sh             # Unified master installer (interactive / CLI / curl)
+├── fedora-setup.sh        # Fedora/GNOME personalization helper (fonts, icons, wallpaper, keybindings, shell)
+├── wallpapers/            # Wallpaper source folder (Default.* is applied as background)
 ├── .gitignore             # Temporary files and compiled schemas exclusion
 ├── MyTopBar/              # MyTopBar source code
 │   ├── extension.js       # Core top bar logic

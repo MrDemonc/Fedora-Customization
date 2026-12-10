@@ -5,11 +5,14 @@
 # Turns a fresh Fedora GNOME install into a comfortable daily driver:
 #   - Reports the current GNOME extensions and their compatibility
 #   - Installs Papirus-Dark icons
+#   - Installs the Bibata Modern Ice cursor theme
+#   - Reduces GNOME's interface scale so the UI is less oversized
 #   - Copies the wallpapers to ~/Pictures/wallpaper and sets Default.* as the
 #     desktop background
 #   - Installs the JetBrainsMono Nerd Font (terminal-only, Bold 10 pt)
-#   - Makes Super open the application grid and Super+1..0 switch between
-#     Hyprland-style numbered workspaces
+#   - Installs Fastfetch and areofyl/fetch for a true 3D animated Fedora logo
+#   - Makes Super open the application grid and Super+Space open GNOME's
+#     workspace overview
 #   - Adds an Omarchy-inspired Bash environment: Starship, history, smart
 #     completion, aliases and modern CLI tools
 #
@@ -32,18 +35,28 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || pwd)"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-SETUP_DIR="$CONFIG_HOME/fedora-setup"
 BASHRC_D="$HOME/.bashrc.d"
 FONT_DIR="$DATA_HOME/fonts/JetBrainsMonoNerdFont"
 STARSHIP_CONFIG="$CONFIG_HOME/starship.toml"
 INPUTRC="$HOME/.inputrc"
-KEYBINDINGS_BACKUP="$SETUP_DIR/keybindings.backup"
 TOPBAR_SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/schemas"
 
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.zip"
 STARSHIP_INSTALL_URL="https://starship.rs/install.sh"
 PAPIRUS_REPO="https://github.com/PapirusDevelopmentTeam/papirus-icon-theme.git"
 WALLPAPER_RAW_BASE="https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/wallpapers"
+CURSOR_THEME="Bibata-Modern-Ice"
+CURSOR_URL="https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Ice.tar.xz"
+INTERFACE_SCALE_FACTOR="0.9"
+INTERFACE_SCALE_BACKUP="$CONFIG_HOME/fedora-setup/interface-scale.backup"
+ARDIA_WRAPPER="$HOME/.local/bin/ardia-gnome-scale"
+ARDIA_DESKTOP="$DATA_HOME/applications/ardia.desktop"
+FASTFETCH_VERSION="2.72.0"
+FASTFETCH_CONFIG="$CONFIG_HOME/fastfetch/config.jsonc"
+FASTFETCH_WRAPPER="$HOME/.local/bin/fastfetch-3d"
+FETCH_REPO_URL="https://github.com/areofyl/fetch.git"
+FETCH_CONFIG="$CONFIG_HOME/fetch/config"
+FETCH_BIN="$HOME/.local/bin/fetch"
 
 REQUIRED_EXTENSIONS=("MyTopBar@demonc" "MyDock@demonc")
 APP_VIEW_EXT_UUID="start-overlay-in-application-view@Hex_cz"
@@ -79,6 +92,11 @@ error()   { printf '%b\n' "${RED}[✗]${RESET} $*" >&2; }
 section() { printf '\n%b\n' "${CYAN}${BOLD}--> $*${RESET}"; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+version_ge() {
+    # version_ge <installed> <required>
+    printf '%s\n%s\n' "$2" "$1" | sort -V -C
+}
 
 run_sudo() {
     if [[ "${EUID}" -eq 0 ]]; then
@@ -447,6 +465,193 @@ setup_icons() {
 }
 
 # ------------------------------------------------------------------------------
+# Modern mouse cursor
+# ------------------------------------------------------------------------------
+setup_cursor() {
+    section "Modern mouse cursor"
+
+    ensure_dnf_packages curl xz tar >/dev/null 2>&1 || true
+
+    local icons_dir="$DATA_HOME/icons"
+    local target="$icons_dir/$CURSOR_THEME"
+
+    mkdir -p "$icons_dir" || {
+        warn "Could not create $icons_dir"
+        return 1
+    }
+
+    if [[ -f "$target/index.theme" && -d "$target/cursors" ]]; then
+        ok "$CURSOR_THEME is already installed."
+    else
+        local temporary
+        temporary="$(mktemp -d /tmp/bibata.XXXXXX)" || return 1
+
+        info "Downloading $CURSOR_THEME..."
+        if curl -fL --retry 3 "$CURSOR_URL" -o "$temporary/cursor.tar.xz" &&
+            tar -xJf "$temporary/cursor.tar.xz" -C "$temporary"; then
+            rm -rf "$target"
+            cp -a "$temporary/$CURSOR_THEME" "$target" &&
+                ok "Cursor theme installed in $target"
+        else
+            warn "Could not download or extract the cursor theme."
+        fi
+
+        rm -rf "$temporary"
+    fi
+
+    if [[ -f "$target/index.theme" ]]; then
+        gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME" \
+            && ok "Cursor theme set to $CURSOR_THEME."
+        gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
+    else
+        warn "The cursor theme is not installed; leaving the current cursor."
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# GNOME interface scale
+# ------------------------------------------------------------------------------
+backup_interface_scale() {
+    [[ -f "$INTERFACE_SCALE_BACKUP" ]] && return 0
+    mkdir -p "$(dirname -- "$INTERFACE_SCALE_BACKUP")" || return 1
+
+    : > "$INTERFACE_SCALE_BACKUP"
+    local key
+    for key in text-scaling-factor cursor-size; do
+        printf '%s\t%s\t%s\n' \
+            org.gnome.desktop.interface \
+            "$key" \
+            "$(gsettings get org.gnome.desktop.interface "$key")" \
+            >> "$INTERFACE_SCALE_BACKUP"
+    done
+}
+
+setup_scale() {
+    section "GNOME interface scale"
+
+    backup_interface_scale || warn "Could not back up the current interface scale."
+
+    gsettings set org.gnome.desktop.interface text-scaling-factor "$INTERFACE_SCALE_FACTOR" \
+        && ok "Text scaling set to $INTERFACE_SCALE_FACTOR."
+    gsettings set org.gnome.desktop.interface cursor-size 22 2>/dev/null || true
+
+    sync_ardia_compat
+    info "Log out and back in if some apps keep the old size."
+}
+
+# Ardia's native Wayland page host crops web pages to the top-left when GNOME's
+# text-scaling-factor is not 1.0 (upstream issue #7499). Forcing Chromium's
+# device scale factor to 1x keeps its internal ui_scale at 1.0, so pages fill
+# the window again while the rest of GNOME keeps the smaller text. On a HiDPI
+# display, prefer XWayland until Ardia ships the fix.
+# Remove the workaround once Ardia ships the fix, or with scale-reset.
+ardia_scale_is_one() {
+    local scale
+    scale="$(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null | tr -d "'\"")"
+    [[ "$scale" =~ ^1(\.0*)?$ ]]
+}
+
+remove_ardia_compat() {
+    local removed=0
+    if [[ -f "$ARDIA_WRAPPER" ]] && grep -qF "Managed by fedora-setup" "$ARDIA_WRAPPER" 2>/dev/null; then
+        rm -f "$ARDIA_WRAPPER" && removed=1
+    fi
+    if [[ -f "$ARDIA_DESKTOP" ]] && grep -qF "X-Fedora-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
+        rm -f "$ARDIA_DESKTOP" && removed=1
+    fi
+    if (( removed )); then
+        if have update-desktop-database; then
+            update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+        fi
+        ok "Removed the Ardia text-scaling workaround."
+    fi
+}
+
+sync_ardia_compat() {
+    if ardia_scale_is_one; then
+        remove_ardia_compat
+        return 0
+    fi
+
+    if [[ ! -x /usr/bin/ardia && ! -x /usr/lib/ardia/ardia-launch ]]; then
+        return 0
+    fi
+
+    if [[ -f "$ARDIA_DESKTOP" ]] && ! grep -qF "X-Fedora-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
+        warn "Ardia already has its own desktop entry at $ARDIA_DESKTOP; leaving it untouched."
+        return 0
+    fi
+
+    write_config "$ARDIA_WRAPPER" <<'EOF'
+#!/usr/bin/env bash
+# Managed by fedora-setup: Ardia crops web pages on Wayland when GNOME's
+# text-scaling-factor is not 1.0 (ardia-browser/ardia#7499). Keep ui_scale at
+# 1.0 so the page surface matches the host surface.
+set -u
+
+ardia="/usr/bin/ardia"
+[[ -x "$ardia" ]] || ardia="/usr/lib/ardia/ardia-launch"
+[[ -x "$ardia" ]] || { echo "Ardia was not found." >&2; exit 1; }
+
+scale="$(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null | tr -d "'\"")"
+if [[ ! "$scale" =~ ^1(\.0*)?$ ]]; then
+    for argument in "$@"; do
+        case "$argument" in
+            --force-device-scale-factor|--force-device-scale-factor=*)
+                exec "$ardia" "$@"
+                ;;
+        esac
+    done
+    exec "$ardia" --force-device-scale-factor=1 "$@"
+fi
+
+exec "$ardia" "$@"
+EOF
+    chmod 0755 "$ARDIA_WRAPPER" || { warn "Could not make $ARDIA_WRAPPER executable."; return 1; }
+
+    write_config "$ARDIA_DESKTOP" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Ardia
+GenericName=Web Browser
+Comment=Browse the web
+Exec="$ARDIA_WRAPPER" %U
+Icon=ardia
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=ardia
+X-Fedora-Setup-Managed=true
+EOF
+
+    if have update-desktop-database; then
+        update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+    fi
+    ok "Ardia text-scaling workaround installed."
+    info "Quit and reopen Ardia so its pages fill the window."
+}
+
+restore_interface_scale() {
+    section "Restoring GNOME interface scale"
+
+    if [[ ! -f "$INTERFACE_SCALE_BACKUP" ]]; then
+        warn "No interface scale backup found."
+        return 1
+    fi
+
+    local schema key value
+    while IFS=$'\t' read -r schema key value; do
+        [[ -z "$schema" ]] && continue
+        gsettings set "$schema" "$key" "$value" 2>/dev/null \
+            && ok "Restored $schema $key"
+    done < "$INTERFACE_SCALE_BACKUP"
+
+    rm -f "$INTERFACE_SCALE_BACKUP"
+    sync_ardia_compat
+    ok "GNOME interface scale restored."
+}
+
+# ------------------------------------------------------------------------------
 # Wallpapers
 # ------------------------------------------------------------------------------
 pictures_dir() {
@@ -607,51 +812,263 @@ setup_font() {
 }
 
 # ------------------------------------------------------------------------------
-# GNOME keybindings: Super -> app grid, Super+1..0 -> numbered workspaces
+# Fastfetch + areofyl/fetch with an animated 3D Fedora logo
 # ------------------------------------------------------------------------------
-record_keybinding() {
-    local schema="$1" key="$2"
-    printf '%s\t%s\t%s\n' "$schema" "$key" "$(gsettings get "$schema" "$key")" >> "$KEYBINDINGS_BACKUP"
+setup_fastfetch() {
+    section "Fastfetch"
+
+    local arch installed_version=""
+    case "$(uname -m)" in
+        x86_64|amd64) arch="amd64" ;;
+        aarch64|arm64) arch="aarch64" ;;
+        *)
+            warn "Fastfetch auto-install does not support architecture $(uname -m)."
+            return 1
+            ;;
+    esac
+
+    ensure_dnf_packages curl tar gzip >/dev/null 2>&1 || true
+
+    if have fastfetch; then
+        installed_version="$(fastfetch --version 2>/dev/null | awk 'NR==1 {print $2}')"
+    fi
+
+    if [[ -n "$installed_version" ]] && version_ge "$installed_version" "2.71.0"; then
+        ok "Fastfetch $installed_version already supports the spin logo."
+    else
+        local temporary
+        temporary="$(mktemp -d /tmp/fastfetch.XXXXXX)" || return 1
+        mkdir -p "$HOME/.local/bin"
+
+        info "Installing Fastfetch $FASTFETCH_VERSION in ~/.local/bin..."
+        if curl -fL --retry 3 \
+            "https://github.com/fastfetch-cli/fastfetch/releases/download/${FASTFETCH_VERSION}/fastfetch-linux-${arch}.tar.gz" \
+            -o "$temporary/fastfetch.tar.gz" &&
+            tar -xzf "$temporary/fastfetch.tar.gz" -C "$temporary"; then
+            install -m 0755 \
+                "$temporary/fastfetch-linux-${arch}/usr/bin/fastfetch" \
+                "$HOME/.local/bin/fastfetch" &&
+                ok "Fastfetch $FASTFETCH_VERSION installed."
+        else
+            warn "Fastfetch could not be downloaded."
+        fi
+
+        rm -rf "$temporary"
+        hash -r 2>/dev/null || true
+    fi
+
+    if have fastfetch; then
+        installed_version="$(fastfetch --version 2>/dev/null | awk 'NR==1 {print $2}')"
+        if [[ -n "$installed_version" ]] && version_ge "$installed_version" "2.71.0"; then
+            ok "Fastfetch $installed_version is ready for the spin logo."
+        else
+            warn "Fastfetch ${installed_version:-unknown} does not support the spin logo."
+        fi
+    fi
+
+    write_config "$FASTFETCH_CONFIG" <<'EOF'
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "spin",
+    "source": "fedora",
+    "padding": { "top": 0, "left": 1, "right": 2, "bottom": 0 },
+    "spin": {
+      "speed": { "perRound": 8 },
+      "tilt": 0
+    }
+  },
+  "display": {
+    "separator": "  ",
+    "key": { "width": 4, "type": "icon" },
+    "bar": {
+      "width": 14,
+      "char": { "elapsed": "■", "total": "─" }
+    },
+    "percent": { "type": 3 },
+    "color": {
+      "keys": "cyan",
+      "title": "magenta"
+    },
+    "brightColor": true
+  },
+  "modules": [
+    "title",
+    "os",
+    "host",
+    "kernel",
+    "uptime",
+    "packages",
+    "wm",
+    "terminal",
+    "shell",
+    "cpu",
+    "gpu",
+    "memory",
+    "swap",
+    "disk",
+    "localip",
+    "display",
+    "break",
+    "colors"
+  ]
+}
+EOF
+    ok "Minimalist Fastfetch config written to $FASTFETCH_CONFIG"
+
+    write_config "$FASTFETCH_WRAPPER" <<'EOF'
+#!/usr/bin/env bash
+exec fastfetch --dynamic-interval "${FASTFETCH_INTERVAL:-100}" "$@"
+EOF
+    chmod 0755 "$FASTFETCH_WRAPPER"
+    ok "Animated command available as: fastfetch-3d"
+
+    setup_fetch3d || true
+
+    if [[ -x "$FETCH_BIN" ]] || have fetch; then
+        info "Run 'fetch' for the areofyl/fetch 3D animation (any key stops it)."
+    fi
+    info "Run 'fastfetch' for a static frame, or 'fastfetch-3d' for the older animation."
 }
 
-record_keybinding_once() {
-    local schema="$1" key="$2"
-    if ! awk -F '\t' -v s="$schema" -v k="$key" \
-        '$1 == s && $2 == k { found = 1 } END { exit(found ? 0 : 1) }' \
-        "$KEYBINDINGS_BACKUP"; then
-        record_keybinding "$schema" "$key"
+setup_fetch3d() {
+    section "areofyl/fetch 3D logo"
+
+    if [[ -x "$FETCH_BIN" ]]; then
+        ok "areofyl/fetch is already installed."
+    elif ensure_dnf_packages gcc make git; then
+        local temporary
+        temporary="$(mktemp -d /tmp/fetch3d.XXXXXX)"
+
+        if [[ -n "$temporary" ]]; then
+            info "Building areofyl/fetch from source..."
+            if git clone --depth 1 "$FETCH_REPO_URL" "$temporary/fetch" >/dev/null 2>&1 &&
+                make -C "$temporary/fetch" CC=gcc -j"$(nproc)" >/dev/null 2>&1; then
+                mkdir -p "$HOME/.local/bin"
+                install -m 0755 "$temporary/fetch/fetch" "$FETCH_BIN" &&
+                    ok "fetch installed in $FETCH_BIN"
+            else
+                warn "The build failed."
+            fi
+
+            rm -rf "$temporary"
+            hash -r 2>/dev/null || true
+        fi
+    else
+        warn "The build tools could not be installed."
+    fi
+
+    write_config "$FETCH_CONFIG" <<'EOF'
+show_title=1
+label_color=cyan
+separator=─
+box=0
+shading_mode=blocks
+light=top-left
+spin=xy
+speed=0.8
+size=0.9
+depth=1.35
+solid_edges=1
+
+os
+host
+kernel
+uptime
+packages
+shell
+wm
+terminal
+cpu
+gpu
+memory
+swap
+disk
+ip
+---
+colors
+EOF
+    ok "Minimalist 3D config written to $FETCH_CONFIG"
+
+    info "The full Fedora logo is taken from fastfetch automatically."
+
+    if [[ ! -x "$FETCH_BIN" ]] && ! have fetch; then
+        warn "fetch is not installed yet. Install it with:"
+        warn "  sudo dnf copr enable -y realorangekun/fetch && sudo dnf install -y fetch"
+        return 1
     fi
 }
 
-backup_keybindings() {
-    mkdir -p "$SETUP_DIR" || return 1
-    [[ -f "$KEYBINDINGS_BACKUP" ]] || : > "$KEYBINDINGS_BACKUP"
-
-    record_keybinding_once org.gnome.mutter overlay-key
-    record_keybinding_once org.gnome.shell.keybindings toggle-application-view
-    record_keybinding_once org.gnome.shell.keybindings toggle-quick-settings
-    record_keybinding_once org.gnome.desktop.wm.keybindings switch-to-workspace-left
-    record_keybinding_once org.gnome.desktop.wm.keybindings switch-to-workspace-right
-    record_keybinding_once org.gnome.desktop.wm.keybindings switch-to-workspace-up
-    record_keybinding_once org.gnome.desktop.wm.keybindings switch-to-workspace-down
-    record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-left
-    record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-right
-    record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-up
-    record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-down
-    record_keybinding_once org.gnome.mutter dynamic-workspaces
-    record_keybinding_once org.gnome.desktop.wm.preferences num-workspaces
+# ------------------------------------------------------------------------------
+# GNOME keybindings: Super -> app grid, Super+Space -> workspace overview
+# ------------------------------------------------------------------------------
+reset_gnome_workspace_keybindings() {
+    gsettings reset org.gnome.mutter dynamic-workspaces 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.preferences num-workspaces 2>/dev/null || true
 
     local i
-    for i in {1..9}; do
-        record_keybinding_once org.gnome.shell.keybindings "switch-to-application-$i"
-        record_keybinding_once org.gnome.shell.keybindings "open-new-window-application-$i"
-    done
-    for i in {1..10}; do
-        record_keybinding_once org.gnome.desktop.wm.keybindings "switch-to-workspace-$i"
-        record_keybinding_once org.gnome.desktop.wm.keybindings "move-to-workspace-$i"
+    for i in {1..12}; do
+        gsettings reset org.gnome.desktop.wm.keybindings "switch-to-workspace-$i" 2>/dev/null || true
+        gsettings reset org.gnome.desktop.wm.keybindings "move-to-workspace-$i" 2>/dev/null || true
     done
 
-    info "Original keybindings saved in $KEYBINDINGS_BACKUP"
+    gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-left 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-right 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-up 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-down 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-left 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-right 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-up 2>/dev/null || true
+    gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-down 2>/dev/null || true
+    gsettings reset org.gnome.shell.keybindings toggle-overview 2>/dev/null || true
+
+    # Restore GNOME's native Super+number dash/dock shortcuts.
+    for i in {1..9}; do
+        gsettings reset org.gnome.shell.keybindings "switch-to-application-$i" 2>/dev/null || true
+        gsettings reset org.gnome.shell.keybindings "open-new-window-application-$i" 2>/dev/null || true
+    done
+}
+
+free_super_space() {
+    # Super+Space is reserved for the workspace overview, so keyboard-layout
+    # and input-method switching move to Ctrl+Space.
+    gsettings set org.gnome.desktop.wm.keybindings switch-input-source \
+        "['<Control>space', 'XF86Keyboard']" 2>/dev/null || true
+    gsettings set org.gnome.desktop.wm.keybindings switch-input-source-backward \
+        "['<Control><Shift>space', '<Shift>XF86Keyboard']" 2>/dev/null || true
+    gsettings set org.freedesktop.ibus.general.hotkey triggers \
+        "['<Control>space']" 2>/dev/null || true
+}
+
+setup_topbar_workspace_overview() {
+    if [[ ! -d "$TOPBAR_SCHEMA_DIR" ]]; then
+        warn "MyTopBar is not installed. Run ./install.sh topbar to enable Super+Space."
+        return 1
+    fi
+
+    local i
+    # Clear keys left by older MyTopBar versions that owned Super+number.
+    for i in {1..10}; do
+        GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+            gsettings set org.gnome.shell.extensions.mytopbar "workspace-switch-$i" "[]" 2>/dev/null || true
+        GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+            gsettings set org.gnome.shell.extensions.mytopbar "workspace-move-$i" "[]" 2>/dev/null || true
+    done
+
+    GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+        gsettings reset org.gnome.shell.extensions.mytopbar workspace-overview 2>/dev/null || true
+
+    local topbar_metadata="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/metadata.json"
+    if [[ -f "$topbar_metadata" ]]; then
+        local topbar_version
+        topbar_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version", 0))' \
+            "$topbar_metadata" 2>/dev/null || echo 0)"
+        if (( topbar_version < 23 )); then
+            warn "MyTopBar $topbar_version is installed; version 23+ is required. Run ./install.sh topbar."
+        fi
+    fi
+
+    ok "Super+Space opens the workspace overview."
 }
 
 setup_keybindings() {
@@ -661,8 +1078,6 @@ setup_keybindings() {
         warn "GNOME GSettings schemas were not found. Skipping keybindings."
         return 1
     fi
-
-    backup_keybindings || true
 
     # A modifier-only shortcut (Super by itself) cannot be bound with GSettings.
     # The reliable way is to keep GNOME's overlay key and let this extension
@@ -675,156 +1090,38 @@ setup_keybindings() {
             && warn "Super is enabled again, but the application-grid extension is missing."
     fi
 
-    # Keep the default Super+A shortcut too.
     gsettings set org.gnome.shell.keybindings toggle-application-view "['<Super>a']" \
         && ok "Super+A still opens the application grid."
 
-    # Super+1..9 belong to GNOME's dash/dock application shortcuts by default.
-    # Clear both variants so they can be used for workspaces instead.
-    local i
-    for i in {1..9}; do
-        gsettings set org.gnome.shell.keybindings "switch-to-application-$i" "[]" 2>/dev/null || true
-        gsettings set org.gnome.shell.keybindings "open-new-window-application-$i" "[]" 2>/dev/null || true
-    done
-    ok "Removed the Super+number application shortcuts from the dock/dash."
+    reset_gnome_workspace_keybindings
+    ok "GNOME's original dynamic workspace behavior restored."
 
-    # Hyprland-style lazy numbered workspaces. GNOME's built-in numeric
-    # workspace actions cannot create missing workspaces, so MyTopBar owns
-    # Super+N / Super+Shift+N and grows num-workspaces on demand.
-    gsettings set org.gnome.mutter dynamic-workspaces false \
-        && ok "Dynamic workspaces disabled (numbered workspaces are used)."
-    gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 \
-        && ok "Starting with one workspace; new ones are created on demand."
+    free_super_space
 
-    for i in {1..10}; do
-        gsettings set org.gnome.desktop.wm.keybindings "switch-to-workspace-$i" "[]" 2>/dev/null || true
-        gsettings set org.gnome.desktop.wm.keybindings "move-to-workspace-$i" "[]" 2>/dev/null || true
-    done
+    # Super+S is free again, so Quick Settings returns to its original shortcut.
+    gsettings reset org.gnome.shell.keybindings toggle-quick-settings 2>/dev/null || true
+    ok "Quick Settings restored to Super+S."
 
-    if [[ -d "$TOPBAR_SCHEMA_DIR" ]]; then
-        for i in {1..10}; do
-            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-                gsettings reset org.gnome.shell.extensions.mytopbar "workspace-switch-$i" 2>/dev/null || true
-            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-                gsettings reset org.gnome.shell.extensions.mytopbar "workspace-move-$i" 2>/dev/null || true
-        done
-        ok "Super+1..9 / Super+0 are handled by MyTopBar (created on demand)."
-        ok "Super+Shift+1..9 / Super+Shift+0 move the focused window and follow it."
-
-        local topbar_metadata="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/metadata.json"
-        if [[ -f "$topbar_metadata" ]]; then
-            local topbar_version
-            topbar_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version", 0))' \
-                "$topbar_metadata" 2>/dev/null || echo 0)"
-            if (( topbar_version < 21 )); then
-                warn "MyTopBar $topbar_version is installed; version 21+ is required. Run ./install.sh topbar."
-            fi
-        fi
-    else
-        warn "MyTopBar is not installed. Run ./install.sh topbar to enable Super+number workspaces."
-    fi
-
-    # Quick Settings returns to its original Super+S shortcut now that the
-    # workspace shortcuts use the number row.
-    gsettings set org.gnome.shell.keybindings toggle-quick-settings "['<Super>s']" \
-        && ok "Quick Settings restored to Super+S."
-
-    # Restore GNOME's default directional workspace navigation. The numbered
-    # Super+N bindings are provided by MyTopBar.
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left \
-        "['<Super>Page_Up', '<Super>KP_Prior', '<Super><Alt>Left', '<Control><Alt>Left']" || true
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right \
-        "['<Super>Page_Down', '<Super>KP_Next', '<Super><Alt>Right', '<Control><Alt>Right']" || true
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-up \
-        "['<Control><Alt>Up']" || true
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-down \
-        "['<Control><Alt>Down']" || true
-
-    # Restore the default Super+Shift+Arrow monitor shortcuts.
-    gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-left \
-        "['<Super><Shift>Left']" || true
-    gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-right \
-        "['<Super><Shift>Right']" || true
-    gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-up \
-        "['<Super><Shift>Up']" || true
-    gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-down \
-        "['<Super><Shift>Down']" || true
+    setup_topbar_workspace_overview || true
 
     info "Log out and back in if the shortcut changes do not apply immediately."
 }
 
 restore_keybindings() {
-    section "Restoring GNOME keybindings"
+    section "Restoring GNOME's original workspace behavior"
 
-    if [[ -f "$KEYBINDINGS_BACKUP" ]]; then
-        local schema key value
-        while IFS=$'\t' read -r schema key value; do
-            [[ -z "$schema" ]] && continue
-            if gsettings set "$schema" "$key" "$value" 2>/dev/null; then
-                ok "Restored $schema $key"
-            else
-                warn "Could not restore $schema $key"
-            fi
-        done < "$KEYBINDINGS_BACKUP"
-        ok "Keybindings restored from the backup."
-    else
-        info "No backup found. Resetting the keys to their GNOME defaults."
-        gsettings reset org.gnome.mutter overlay-key 2>/dev/null || true
-        gsettings reset org.gnome.mutter dynamic-workspaces 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.preferences num-workspaces 2>/dev/null || true
-        gsettings reset org.gnome.shell.keybindings toggle-application-view 2>/dev/null || true
-        gsettings reset org.gnome.shell.keybindings toggle-quick-settings 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-left 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-right 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-up 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-down 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-left 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-right 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-up 2>/dev/null || true
-        gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-down 2>/dev/null || true
+    reset_gnome_workspace_keybindings
+    ok "GNOME's original workspace behavior restored."
 
-        local i
-        for i in {1..9}; do
-            gsettings reset org.gnome.shell.keybindings "switch-to-application-$i" 2>/dev/null || true
-            gsettings reset org.gnome.shell.keybindings "open-new-window-application-$i" 2>/dev/null || true
-        done
-        for i in {1..10}; do
-            gsettings reset org.gnome.desktop.wm.keybindings "switch-to-workspace-$i" 2>/dev/null || true
-            gsettings reset org.gnome.desktop.wm.keybindings "move-to-workspace-$i" 2>/dev/null || true
-        done
-        ok "GNOME default keybindings restored."
-    fi
+    gsettings set org.gnome.mutter overlay-key 'Super' 2>/dev/null || true
+    gsettings reset org.gnome.shell.keybindings toggle-application-view 2>/dev/null || true
 
-    if [[ -d "$TOPBAR_SCHEMA_DIR" ]]; then
-        local i
-        for i in {1..10}; do
-            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-                gsettings set org.gnome.shell.extensions.mytopbar "workspace-switch-$i" "[]" 2>/dev/null || true
-            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-                gsettings set org.gnome.shell.extensions.mytopbar "workspace-move-$i" "[]" 2>/dev/null || true
-        done
-        ok "MyTopBar Super+number workspace bindings cleared."
-    fi
+    free_super_space
+    gsettings reset org.gnome.shell.keybindings toggle-quick-settings 2>/dev/null || true
 
-    if have gnome-extensions && extension_is_installed "$APP_VIEW_EXT_UUID"; then
-        gnome-extensions disable "$APP_VIEW_EXT_UUID" 2>/dev/null || true
-        python3 - "$APP_VIEW_EXT_UUID" <<'PY' 2>/dev/null || true
-import ast
-import subprocess
-import sys
+    setup_topbar_workspace_overview || true
 
-uuid = sys.argv[1]
-current = subprocess.check_output(
-    ["gsettings", "get", "org.gnome.shell", "enabled-extensions"],
-    text=True,
-).strip()
-enabled = [item for item in ast.literal_eval(current) if item != uuid]
-subprocess.check_call(
-    ["gsettings", "set", "org.gnome.shell", "enabled-extensions", str(enabled)]
-)
-PY
-        ok "Application-view extension disabled."
-    fi
+    info "Super still opens the application grid; Super+Space opens the workspace overview."
 }
 
 # ------------------------------------------------------------------------------
@@ -970,6 +1267,12 @@ if command -v bat >/dev/null 2>&1; then
     alias bathelp='bat --plain --language=help'
 fi
 
+if command -v fetch >/dev/null 2>&1; then
+    alias ff3d='fetch'
+elif command -v fastfetch-3d >/dev/null 2>&1; then
+    alias ff3d='fastfetch-3d'
+fi
+
 open() { xdg-open "$@" >/dev/null 2>&1 & }
 
 # Git
@@ -1102,9 +1405,13 @@ print_summary() {
 
 Useful notes:
   - Super opens the application grid.
-  - Super+1..9 (and Super+0) create the workspace on demand and switch to it.
-  - Super+Shift+1..9 (and Super+Shift+0) move the focused window there.
-  - MyTopBar shows an icon + the number of workspaces opened so far.
+  - Super+Space opens the workspace overview.
+  - GNOME's original dynamic workspace behavior is used.
+  - MyTopBar shows an icon + the number of workspaces in use.
+  - GNOME interface scale reduced to 0.9 (undo: ./fedora-setup.sh scale-reset).
+  - Ardia runs with a 1x Chromium scale while GNOME text is not 1.0, so its
+    web pages fill the window (upstream issue #7499).
+  - Run 'fetch' for the full Fedora logo animated in 3D (any key stops it).
   - Starship, history, case-insensitive completion and aliases are loaded in
     new terminals.
   - Log out and back in if the GNOME extensions or keybindings do not refresh.
@@ -1119,8 +1426,11 @@ run_all() {
     check_environment
     check_extensions
     setup_icons
+    setup_cursor
+    setup_scale
     setup_wallpaper
     setup_font
+    setup_fastfetch
     setup_keybindings
     setup_shell
     print_summary
@@ -1131,12 +1441,15 @@ print_menu() {
     echo "  1) Full personalization (recommended)"
     echo "  2) Check GNOME environment and extensions"
     echo "  3) Install Papirus-Dark icons"
-    echo "  4) Copy wallpapers and set Default.* as background"
-    echo "  5) Install JetBrainsMono Nerd Font"
-    echo "  6) Configure Super key / workspace shortcuts"
-    echo "  7) Configure terminal (Starship, history, completion, aliases)"
-    echo "  8) Restore GNOME keybindings"
-    echo "  9) Exit"
+    echo "  4) Install Bibata Modern Ice cursor"
+    echo "  5) Reduce GNOME interface scale"
+    echo "  6) Copy wallpapers and set Default.* as background"
+    echo "  7) Install JetBrainsMono Nerd Font"
+    echo "  8) Install Fastfetch + animated 3D Fedora logo"
+    echo "  9) Configure Super key / workspace shortcuts"
+    echo " 10) Configure terminal (Starship, history, completion, aliases)"
+    echo " 11) Restore GNOME keybindings"
+    echo " 12) Exit"
     echo ""
 }
 
@@ -1145,9 +1458,9 @@ interactive_menu() {
 
     local choice
     if [[ -t 0 ]]; then
-        read -r -p "Select an option [1-9] (default 1): " choice
+        read -r -p "Select an option [1-12] (default 1): " choice
     elif [[ -e /dev/tty ]]; then
-        read -r -p "Select an option [1-9] (default 1): " choice < /dev/tty
+        read -r -p "Select an option [1-12] (default 1): " choice < /dev/tty
     else
         choice="1"
     fi
@@ -1156,12 +1469,15 @@ interactive_menu() {
         1) run_all ;;
         2) check_environment; check_extensions ;;
         3) setup_icons ;;
-        4) setup_wallpaper ;;
-        5) setup_font ;;
-        6) setup_keybindings ;;
-        7) setup_shell ;;
-        8) restore_keybindings ;;
-        9|q|Q) echo "Operation cancelled."; exit 0 ;;
+        4) setup_cursor ;;
+        5) setup_scale ;;
+        6) setup_wallpaper ;;
+        7) setup_font ;;
+        8) setup_fastfetch ;;
+        9) setup_keybindings ;;
+        10) setup_shell ;;
+        11) restore_keybindings ;;
+        12|q|Q) echo "Operation cancelled."; exit 0 ;;
         *) warn "Invalid option. Running the full personalization."; run_all ;;
     esac
 }
@@ -1174,9 +1490,13 @@ Commands:
   all            Run the full personalization (default when no command is given)
   check          Diagnose the GNOME environment and installed extensions
   icons          Install Papirus-Dark and set it as the icon theme
+  cursor         Install Bibata Modern Ice and set it as the cursor theme
+  scale [factor] Reduce GNOME's text/interface scale (default 0.9)
+  scale-reset    Restore the previous interface scale
   wallpaper      Copy wallpapers to ~/Pictures/wallpaper and set Default.*
   font           Install the JetBrainsMono Nerd Font
-  keybindings    Super -> app grid, Super+1..0 -> workspaces
+  fastfetch      Install Fastfetch and the animated 3D Fedora config
+  keybindings    Super -> app grid, Super+Space -> workspace overview
   shell          Install Starship, Bash history/completion, aliases and tools
   restore        Restore the GNOME keybindings saved before setup
   menu           Show the interactive menu
@@ -1194,7 +1514,14 @@ main() {
         case "$1" in
             -y|--yes) ASSUME_YES=1 ;;
             -h|--help|help) print_usage; exit 0 ;;
-            all|check|icons|wallpaper|font|keybindings|shell|restore|menu) action="$1" ;;
+            scale)
+                action="scale"
+                if [[ "${2:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+                    INTERFACE_SCALE_FACTOR="$2"
+                    shift
+                fi
+                ;;
+            all|check|icons|cursor|scale-reset|wallpaper|font|fastfetch|keybindings|shell|restore|menu) action="$1" ;;
             -*) error "Unknown option: $1"; print_usage; exit 1 ;;
             *) action="$1" ;;
         esac
@@ -1206,8 +1533,12 @@ main() {
         all) run_all ;;
         check) check_environment; check_extensions ;;
         icons) setup_icons ;;
+        cursor) setup_cursor ;;
+        scale) setup_scale ;;
+        scale-reset) restore_interface_scale ;;
         wallpaper) setup_wallpaper ;;
         font) setup_font ;;
+        fastfetch) setup_fastfetch ;;
         keybindings) setup_keybindings ;;
         shell) setup_shell ;;
         restore) restore_keybindings ;;

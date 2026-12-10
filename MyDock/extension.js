@@ -413,6 +413,9 @@ export default class MacWaveDockExtension extends Extension {
         this._dockTracker = null;
         this._hideDebounceId = 0;
         this._checkDebounceId = 0;
+        this._rebuildTimeoutId = 0;
+        this._tooltipItem = null;
+        this._tooltipSize = null;
         this._focusWin = null;
 
         // Menu manager to handle click-outside closing
@@ -421,13 +424,13 @@ export default class MacWaveDockExtension extends Extension {
         // Volume Monitor for mounted drives / removable media
         this._volumeMonitor = Gio.VolumeMonitor.get();
         this._volumeMonitor.connectObject(
-            'mount-added', () => this._buildDock(),
-            'mount-removed', () => this._buildDock(),
-            'mount-changed', () => this._buildDock(),
-            'volume-added', () => this._buildDock(),
-            'volume-removed', () => this._buildDock(),
-            'drive-connected', () => this._buildDock(),
-            'drive-disconnected', () => this._buildDock(),
+            'mount-added', () => this._scheduleDockRebuild(),
+            'mount-removed', () => this._scheduleDockRebuild(),
+            'mount-changed', () => this._scheduleDockRebuild(),
+            'volume-added', () => this._scheduleDockRebuild(),
+            'volume-removed', () => this._scheduleDockRebuild(),
+            'drive-connected', () => this._scheduleDockRebuild(),
+            'drive-disconnected', () => this._scheduleDockRebuild(),
             this
         );
 
@@ -524,13 +527,13 @@ export default class MacWaveDockExtension extends Extension {
 
         // Favorites changed
         AppFavorites.getAppFavorites().connectObject(
-            'changed', () => this._buildDock(),
+            'changed', () => this._scheduleDockRebuild(),
             this
         );
 
         // Running applications changed
         Shell.AppSystem.get_default().connectObject(
-            'app-state-changed', () => this._buildDock(),
+            'app-state-changed', () => this._scheduleDockRebuild(),
             this
         );
 
@@ -1188,9 +1191,25 @@ export default class MacWaveDockExtension extends Extension {
         return sep;
     }
 
+    _scheduleDockRebuild() {
+        if (this._rebuildTimeoutId)
+            return;
+
+        this._rebuildTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            this._rebuildTimeoutId = 0;
+            this._buildDock();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _buildDock() {
         if (!this._dockBox)
             return;
+
+        if (this._rebuildTimeoutId) {
+            GLib.source_remove(this._rebuildTimeoutId);
+            this._rebuildTimeoutId = 0;
+        }
 
         const oldItems = this._items;
         this._items = [];
@@ -1843,7 +1862,18 @@ export default class MacWaveDockExtension extends Extension {
         if (!name || !this._tooltip)
             return;
 
-        this._tooltip.set_text(name);
+        if (this._tooltipItem !== item) {
+            this._tooltipItem = item;
+            this._tooltip.set_text(name);
+
+            const [, tooltipWidth] = this._tooltip.get_preferred_width(-1);
+            const [, tooltipHeight] = this._tooltip.get_preferred_height(tooltipWidth);
+            this._tooltipSize = { width: tooltipWidth, height: tooltipHeight };
+        }
+
+        if (!this._tooltipSize)
+            return;
+
         this._tooltip.opacity = 255;
         this._tooltip.visible = true;
 
@@ -1851,20 +1881,18 @@ export default class MacWaveDockExtension extends Extension {
         const currentScale = item.scale_x || 1.0;
         const itemWidth = item.width * currentScale;
 
-        const [, tooltipWidth] = this._tooltip.get_preferred_width(-1);
-        const [, tooltipHeight] = this._tooltip.get_preferred_height(tooltipWidth);
-
-        const targetX = Math.round(itemX + itemWidth / 2 - tooltipWidth / 2);
-        const targetY = Math.round(itemY - tooltipHeight - 14);
+        const targetX = Math.round(itemX + itemWidth / 2 - this._tooltipSize.width / 2);
+        const targetY = Math.round(itemY - this._tooltipSize.height - 14);
 
         this._tooltip.set_position(targetX, targetY);
     }
 
     _hideTooltip() {
-        if (this._tooltip) {
+        if (this._tooltip && (this._tooltip.visible || this._tooltip.opacity !== 0)) {
             this._tooltip.opacity = 0;
             this._tooltip.visible = false;
         }
+        this._tooltipItem = null;
     }
 
     _showContextMenu(item, app, isTrash) {
@@ -2047,6 +2075,11 @@ export default class MacWaveDockExtension extends Extension {
         if (this._checkDebounceId) {
             GLib.source_remove(this._checkDebounceId);
             this._checkDebounceId = 0;
+        }
+
+        if (this._rebuildTimeoutId) {
+            GLib.source_remove(this._rebuildTimeoutId);
+            this._rebuildTimeoutId = 0;
         }
 
         if (this._focusWin) {

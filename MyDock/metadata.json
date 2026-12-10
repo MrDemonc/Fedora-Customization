@@ -14,5 +14,5 @@
   "settings-schema": "org.gnome.shell.extensions.mydock",
   "gettext-domain": "mydock",
   "url": "https://github.com/MrDemonc/Fedora-Extensions",
-  "version": 4
+  "version": 5
 }

@@ -43,6 +43,8 @@ export default class WaveTopBarExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
         this._systemActions = new SystemActions.getDefault();
+        this._mutterSettings = new Gio.Settings({ schema_id: 'org.gnome.mutter' });
+        this._wmPreferences = new Gio.Settings({ schema_id: 'org.gnome.desktop.wm.preferences' });
 
         // Prevent unredirect of fullscreen windows so overlay top bar always renders
         if (this.enableUnredirect == null) {
@@ -92,6 +94,14 @@ export default class WaveTopBarExtension extends Extension {
         this._isDraggingOutputSlider = false;
         this._isDraggingInputSlider = false;
         this._syncingVolumeUI = false;
+
+        // Workspace indicator and lazy workspace state
+        this._workspaceBox = null;
+        this._workspaceIcon = null;
+        this._workspaceLabel = null;
+        this._workspaceKeybindings = [];
+        this._mutterSettings = null;
+        this._wmPreferences = null;
 
         // MPRIS Media control state
         this._mediaBox = null;
@@ -243,6 +253,8 @@ export default class WaveTopBarExtension extends Extension {
                 this._updateActiveApp();
                 this._scheduleCheck();
             },
+            'workspace-added', () => this._updateWorkspaceIndicator(),
+            'workspace-removed', () => this._updateWorkspaceIndicator(),
             this
         );
 
@@ -333,6 +345,10 @@ export default class WaveTopBarExtension extends Extension {
         this._updateActiveApp();
         this._updateClock();
         this._updateHardwareIndicators();
+
+        // Lazy workspaces and Super+number keybindings
+        this._prepareWorkspaces();
+        this._setupWorkspaceKeybindings();
 
         // Initial window check
         this._trackFocusWindow();
@@ -516,7 +532,29 @@ export default class WaveTopBarExtension extends Extension {
         this._logoBtn.connect('button-press-event', handleRightClick);
         this._leftBox.add_child(this._logoBtn);
 
-        // 2. Active Application Button (Name ONLY, no icon)
+        // 2. Workspace indicator (icon + number of workspaces in use)
+        this._workspaceBox = new St.BoxLayout({
+            style_class: 'wave-topbar-workspaces',
+            y_align: Clutter.ActorAlign.CENTER,
+            x_align: Clutter.ActorAlign.START,
+        });
+        this._workspaceIcon = new St.Icon({
+            icon_name: 'view-paged-symbolic',
+            fallback_icon_name: 'view-grid-symbolic',
+            icon_size: 12,
+            style_class: 'wave-topbar-icon wave-topbar-small-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._workspaceLabel = new St.Label({
+            text: '1',
+            style_class: 'wave-topbar-workspace-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._workspaceBox.add_child(this._workspaceIcon);
+        this._workspaceBox.add_child(this._workspaceLabel);
+        this._leftBox.add_child(this._workspaceBox);
+
+        // 3. Active Application Button (Name ONLY, no icon)
         this._activeAppBtn = new St.Button({
             style_class: 'wave-topbar-btn wave-topbar-app-btn',
             can_focus: false,
@@ -742,6 +780,8 @@ export default class WaveTopBarExtension extends Extension {
         this._clockBtn.connect('clicked', () => this._showClockMenu());
         this._clockBtn.connect('button-press-event', handleRightClick);
         this._rightBox.add_child(this._clockBtn);
+
+        this._updateWorkspaceIndicator();
     }
 
     _setupHardwareMonitors() {
@@ -4917,6 +4957,131 @@ export default class WaveTopBarExtension extends Extension {
         if (this._clockBtn) this._clockBtn.visible = showClock;
     }
 
+    _prepareWorkspaces() {
+        if (!this._wmPreferences || !this._mutterSettings)
+            return;
+
+        // Numbered workspaces are created on demand and persist. They are not
+        // dynamic, so an empty workspace 5 does not collapse and the window
+        // numbering stays consistent with Hyprland.
+        if (this._mutterSettings.get_boolean('dynamic-workspaces'))
+            this._mutterSettings.set_boolean('dynamic-workspaces', false);
+
+        const manager = global.workspace_manager;
+        let highest = manager.get_active_workspace_index();
+
+        for (let i = 0; i < manager.get_n_workspaces(); i++) {
+            const workspace = manager.get_workspace_by_index(i);
+            if (!workspace)
+                continue;
+
+            const hasWindows = workspace.list_windows().some(window =>
+                !window.is_skip_taskbar() && !window.is_on_all_workspaces());
+            if (hasWindows)
+                highest = Math.max(highest, i);
+        }
+
+        const wanted = Math.max(highest + 1, 1);
+        if (manager.get_n_workspaces() > wanted)
+            this._wmPreferences.set_int('num-workspaces', wanted);
+
+        this._updateWorkspaceIndicator();
+    }
+
+    _ensureWorkspaceCount(count) {
+        const manager = global.workspace_manager;
+
+        if (this._mutterSettings?.get_boolean('dynamic-workspaces'))
+            this._mutterSettings.set_boolean('dynamic-workspaces', false);
+
+        while (manager.get_n_workspaces() < count) {
+            // This also updates org.gnome.desktop.wm.preferences num-workspaces
+            // when dynamic workspaces are disabled.
+            const workspace = manager.append_new_workspace(false, global.get_current_time());
+            if (!workspace)
+                break;
+        }
+
+        return manager.get_n_workspaces() >= count;
+    }
+
+    _switchToWorkspace(index) {
+        const manager = global.workspace_manager;
+        if (!this._ensureWorkspaceCount(index + 1))
+            return;
+
+        const workspace = manager.get_workspace_by_index(index);
+        if (workspace)
+            workspace.activate(global.get_current_time());
+    }
+
+    _moveWindowToWorkspace(index) {
+        const window = global.display.focus_window;
+        if (!window || window.is_skip_taskbar())
+            return;
+        if (typeof window.is_on_all_workspaces === 'function' &&
+            window.is_on_all_workspaces())
+            return;
+
+        if (!this._ensureWorkspaceCount(index + 1))
+            return;
+
+        const workspace = global.workspace_manager.get_workspace_by_index(index);
+        if (!workspace)
+            return;
+
+        window.change_workspace(workspace);
+        workspace.activate_with_focus(window, global.get_current_time());
+        this._updateWorkspaceIndicator();
+    }
+
+    _setupWorkspaceKeybindings() {
+        const modes = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
+
+        for (let i = 1; i <= 10; i++) {
+            const switchName = `workspace-switch-${i}`;
+            const moveName = `workspace-move-${i}`;
+
+            Main.wm.addKeybinding(
+                switchName,
+                this._settings,
+                Meta.KeyBindingFlags.NONE,
+                modes,
+                () => this._switchToWorkspace(i - 1)
+            );
+
+            Main.wm.addKeybinding(
+                moveName,
+                this._settings,
+                Meta.KeyBindingFlags.NONE,
+                modes,
+                () => this._moveWindowToWorkspace(i - 1)
+            );
+
+            this._workspaceKeybindings.push(switchName, moveName);
+        }
+    }
+
+    _removeWorkspaceKeybindings() {
+        for (const name of this._workspaceKeybindings) {
+            try {
+                Main.wm.removeKeybinding(name);
+            } catch (e) {
+                // ignore
+            }
+        }
+        this._workspaceKeybindings = [];
+    }
+
+    _updateWorkspaceIndicator() {
+        if (!this._workspaceLabel)
+            return;
+
+        // With lazy numbered workspaces, the number of existing workspaces is
+        // exactly the number of workspaces the user has opened.
+        this._workspaceLabel.text = `${global.workspace_manager.get_n_workspaces()}`;
+    }
+
     _updateActiveApp() {
         if (!this._activeAppLabel)
             return;
@@ -5666,6 +5831,7 @@ export default class WaveTopBarExtension extends Extension {
         this._focusWin = win;
         this._focusWin.connectObject(
             'notify::title', () => this._updateActiveApp(),
+            'workspace-changed', () => this._updateWorkspaceIndicator(),
             'position-changed', () => this._scheduleCheck(),
             'size-changed', () => this._scheduleCheck(),
             'unmanaged', () => {
@@ -5682,6 +5848,8 @@ export default class WaveTopBarExtension extends Extension {
     }
 
     _scheduleCheck() {
+        this._updateWorkspaceIndicator();
+
         if (this._checkDebounceId) {
             GLib.source_remove(this._checkDebounceId);
             this._checkDebounceId = 0;
@@ -5932,25 +6100,6 @@ export default class WaveTopBarExtension extends Extension {
         return this._isMouseInBarArea();
     }
 
-    _shouldAutoHide() {
-        if (Main.overview.visible)
-            return true;
-        if (!this._settings || !this._settings.get_boolean('autohide-in-fullscreen-or-maximized'))
-            return false;
-        if (!this._focusWin)
-            return false;
-        const rect = this._focusWin.get_frame_rect();
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!monitor || this._focusWin.get_monitor() !== monitor.index)
-            return false;
-        const isFS = this._focusWin.fullscreen || (typeof this._focusWin.is_fullscreen === 'function' && this._focusWin.is_fullscreen());
-        const isMax = (this._focusWin.maximized_vertically && this._focusWin.maximized_horizontally) ||
-                      this._focusWin.maximized_vertically ||
-                      (typeof this._focusWin.is_maximized === 'function' && this._focusWin.is_maximized());
-        const isNearTop = rect ? (rect.y < (monitor.y + (this._barHeight || 26))) : false;
-        return Boolean(isFS || isMax || isNearTop);
-    }
-
     _scheduleHideTopBar(_delayMs = 250) {
         this._startHideDebounce();
     }
@@ -6074,6 +6223,7 @@ export default class WaveTopBarExtension extends Extension {
 
         this._teardownEdgeTracker();
         this._stopPointerWatch();
+        this._removeWorkspaceKeybindings();
 
         if (this._checkDebounceId) {
             GLib.source_remove(this._checkDebounceId);
@@ -6177,6 +6327,9 @@ export default class WaveTopBarExtension extends Extension {
         } catch (e) {
             // ignore
         }
+
+        this._mutterSettings = null;
+        this._wmPreferences = null;
 
         if (this._settings) {
             this._settings.disconnectObject(this);

@@ -101,5 +101,85 @@
       <summary>Custom Bar Color</summary>
       <description>Hex color code when bar-color is custom.</description>
     </key>
+    <key name="workspace-switch-1" type="as">
+      <default>['&lt;Super&gt;1']</default>
+      <summary>Switch to workspace 1</summary>
+    </key>
+    <key name="workspace-switch-2" type="as">
+      <default>['&lt;Super&gt;2']</default>
+      <summary>Switch to workspace 2</summary>
+    </key>
+    <key name="workspace-switch-3" type="as">
+      <default>['&lt;Super&gt;3']</default>
+      <summary>Switch to workspace 3</summary>
+    </key>
+    <key name="workspace-switch-4" type="as">
+      <default>['&lt;Super&gt;4']</default>
+      <summary>Switch to workspace 4</summary>
+    </key>
+    <key name="workspace-switch-5" type="as">
+      <default>['&lt;Super&gt;5']</default>
+      <summary>Switch to workspace 5</summary>
+    </key>
+    <key name="workspace-switch-6" type="as">
+      <default>['&lt;Super&gt;6']</default>
+      <summary>Switch to workspace 6</summary>
+    </key>
+    <key name="workspace-switch-7" type="as">
+      <default>['&lt;Super&gt;7']</default>
+      <summary>Switch to workspace 7</summary>
+    </key>
+    <key name="workspace-switch-8" type="as">
+      <default>['&lt;Super&gt;8']</default>
+      <summary>Switch to workspace 8</summary>
+    </key>
+    <key name="workspace-switch-9" type="as">
+      <default>['&lt;Super&gt;9']</default>
+      <summary>Switch to workspace 9</summary>
+    </key>
+    <key name="workspace-switch-10" type="as">
+      <default>['&lt;Super&gt;0']</default>
+      <summary>Switch to workspace 10</summary>
+    </key>
+    <key name="workspace-move-1" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;1']</default>
+      <summary>Move window to workspace 1</summary>
+    </key>
+    <key name="workspace-move-2" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;2']</default>
+      <summary>Move window to workspace 2</summary>
+    </key>
+    <key name="workspace-move-3" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;3']</default>
+      <summary>Move window to workspace 3</summary>
+    </key>
+    <key name="workspace-move-4" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;4']</default>
+      <summary>Move window to workspace 4</summary>
+    </key>
+    <key name="workspace-move-5" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;5']</default>
+      <summary>Move window to workspace 5</summary>
+    </key>
+    <key name="workspace-move-6" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;6']</default>
+      <summary>Move window to workspace 6</summary>
+    </key>
+    <key name="workspace-move-7" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;7']</default>
+      <summary>Move window to workspace 7</summary>
+    </key>
+    <key name="workspace-move-8" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;8']</default>
+      <summary>Move window to workspace 8</summary>
+    </key>
+    <key name="workspace-move-9" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;9']</default>
+      <summary>Move window to workspace 9</summary>
+    </key>
+    <key name="workspace-move-10" type="as">
+      <default>['&lt;Super&gt;&lt;Shift&gt;0']</default>
+      <summary>Move window to workspace 10</summary>
+    </key>
   </schema>
 </schemalist>

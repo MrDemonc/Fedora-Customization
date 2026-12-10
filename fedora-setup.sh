@@ -8,8 +8,8 @@
 #   - Copies the wallpapers to ~/Pictures/wallpaper and sets Default.* as the
 #     desktop background
 #   - Installs the JetBrainsMono Nerd Font (terminal-only, Bold 10 pt)
-#   - Makes Super open the application grid and Super+Shift+Arrows switch
-#     workspaces
+#   - Makes Super open the application grid and Super+1..0 switch between
+#     Hyprland-style numbered workspaces
 #   - Adds an Omarchy-inspired Bash environment: Starship, history, smart
 #     completion, aliases and modern CLI tools
 #
@@ -38,6 +38,7 @@ FONT_DIR="$DATA_HOME/fonts/JetBrainsMonoNerdFont"
 STARSHIP_CONFIG="$CONFIG_HOME/starship.toml"
 INPUTRC="$HOME/.inputrc"
 KEYBINDINGS_BACKUP="$SETUP_DIR/keybindings.backup"
+TOPBAR_SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/schemas"
 
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.zip"
 STARSHIP_INSTALL_URL="https://starship.rs/install.sh"
@@ -606,7 +607,7 @@ setup_font() {
 }
 
 # ------------------------------------------------------------------------------
-# GNOME keybindings: Super -> app grid, Super+Shift+Arrows -> workspaces
+# GNOME keybindings: Super -> app grid, Super+1..0 -> numbered workspaces
 # ------------------------------------------------------------------------------
 record_keybinding() {
     local schema="$1" key="$2"
@@ -637,6 +638,18 @@ backup_keybindings() {
     record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-right
     record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-up
     record_keybinding_once org.gnome.desktop.wm.keybindings move-to-monitor-down
+    record_keybinding_once org.gnome.mutter dynamic-workspaces
+    record_keybinding_once org.gnome.desktop.wm.preferences num-workspaces
+
+    local i
+    for i in {1..9}; do
+        record_keybinding_once org.gnome.shell.keybindings "switch-to-application-$i"
+        record_keybinding_once org.gnome.shell.keybindings "open-new-window-application-$i"
+    done
+    for i in {1..10}; do
+        record_keybinding_once org.gnome.desktop.wm.keybindings "switch-to-workspace-$i"
+        record_keybinding_once org.gnome.desktop.wm.keybindings "move-to-workspace-$i"
+    done
 
     info "Original keybindings saved in $KEYBINDINGS_BACKUP"
 }
@@ -666,12 +679,68 @@ setup_keybindings() {
     gsettings set org.gnome.shell.keybindings toggle-application-view "['<Super>a']" \
         && ok "Super+A still opens the application grid."
 
-    # Super+S used to open Quick Settings, so move Quick Settings to Super+Q.
-    gsettings set org.gnome.shell.keybindings toggle-quick-settings "['<Super>q']" \
-        && ok "Quick Settings moved to Super+Q."
+    # Super+1..9 belong to GNOME's dash/dock application shortcuts by default.
+    # Clear both variants so they can be used for workspaces instead.
+    local i
+    for i in {1..9}; do
+        gsettings set org.gnome.shell.keybindings "switch-to-application-$i" "[]" 2>/dev/null || true
+        gsettings set org.gnome.shell.keybindings "open-new-window-application-$i" "[]" 2>/dev/null || true
+    done
+    ok "Removed the Super+number application shortcuts from the dock/dash."
 
-    # Restore GNOME's default Super+Shift+Arrow shortcuts for moving windows
-    # between monitors. Workspaces now use Super+S / Super+Shift+S instead.
+    # Hyprland-style lazy numbered workspaces. GNOME's built-in numeric
+    # workspace actions cannot create missing workspaces, so MyTopBar owns
+    # Super+N / Super+Shift+N and grows num-workspaces on demand.
+    gsettings set org.gnome.mutter dynamic-workspaces false \
+        && ok "Dynamic workspaces disabled (numbered workspaces are used)."
+    gsettings set org.gnome.desktop.wm.preferences num-workspaces 1 \
+        && ok "Starting with one workspace; new ones are created on demand."
+
+    for i in {1..10}; do
+        gsettings set org.gnome.desktop.wm.keybindings "switch-to-workspace-$i" "[]" 2>/dev/null || true
+        gsettings set org.gnome.desktop.wm.keybindings "move-to-workspace-$i" "[]" 2>/dev/null || true
+    done
+
+    if [[ -d "$TOPBAR_SCHEMA_DIR" ]]; then
+        for i in {1..10}; do
+            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+                gsettings reset org.gnome.shell.extensions.mytopbar "workspace-switch-$i" 2>/dev/null || true
+            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+                gsettings reset org.gnome.shell.extensions.mytopbar "workspace-move-$i" 2>/dev/null || true
+        done
+        ok "Super+1..9 / Super+0 are handled by MyTopBar (created on demand)."
+        ok "Super+Shift+1..9 / Super+Shift+0 move the focused window and follow it."
+
+        local topbar_metadata="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/metadata.json"
+        if [[ -f "$topbar_metadata" ]]; then
+            local topbar_version
+            topbar_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version", 0))' \
+                "$topbar_metadata" 2>/dev/null || echo 0)"
+            if (( topbar_version < 21 )); then
+                warn "MyTopBar $topbar_version is installed; version 21+ is required. Run ./install.sh topbar."
+            fi
+        fi
+    else
+        warn "MyTopBar is not installed. Run ./install.sh topbar to enable Super+number workspaces."
+    fi
+
+    # Quick Settings returns to its original Super+S shortcut now that the
+    # workspace shortcuts use the number row.
+    gsettings set org.gnome.shell.keybindings toggle-quick-settings "['<Super>s']" \
+        && ok "Quick Settings restored to Super+S."
+
+    # Restore GNOME's default directional workspace navigation. The numbered
+    # Super+N bindings are provided by MyTopBar.
+    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left \
+        "['<Super>Page_Up', '<Super>KP_Prior', '<Super><Alt>Left', '<Control><Alt>Left']" || true
+    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right \
+        "['<Super>Page_Down', '<Super>KP_Next', '<Super><Alt>Right', '<Control><Alt>Right']" || true
+    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-up \
+        "['<Control><Alt>Up']" || true
+    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-down \
+        "['<Control><Alt>Down']" || true
+
+    # Restore the default Super+Shift+Arrow monitor shortcuts.
     gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-left \
         "['<Super><Shift>Left']" || true
     gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-right \
@@ -680,21 +749,6 @@ setup_keybindings() {
         "['<Super><Shift>Up']" || true
     gsettings set org.gnome.desktop.wm.keybindings move-to-monitor-down \
         "['<Super><Shift>Down']" || true
-
-    # Super+S -> next workspace, Super+Shift+S -> previous workspace.
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right \
-        "['<Super>s', '<Super>Page_Down', '<Super>KP_Next', '<Super><Alt>Right', '<Control><Alt>Right']" \
-        && ok "Super+S switches to the next workspace."
-
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left \
-        "['<Super><Shift>s', '<Super>Page_Up', '<Super>KP_Prior', '<Super><Alt>Left', '<Control><Alt>Left']" \
-        && ok "Super+Shift+S switches to the previous workspace."
-
-    # Vertical arrows are not used for workspaces anymore.
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-up \
-        "['<Control><Alt>Up']" || true
-    gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-down \
-        "['<Control><Alt>Down']" || true
 
     info "Log out and back in if the shortcut changes do not apply immediately."
 }
@@ -716,7 +770,10 @@ restore_keybindings() {
     else
         info "No backup found. Resetting the keys to their GNOME defaults."
         gsettings reset org.gnome.mutter overlay-key 2>/dev/null || true
+        gsettings reset org.gnome.mutter dynamic-workspaces 2>/dev/null || true
+        gsettings reset org.gnome.desktop.wm.preferences num-workspaces 2>/dev/null || true
         gsettings reset org.gnome.shell.keybindings toggle-application-view 2>/dev/null || true
+        gsettings reset org.gnome.shell.keybindings toggle-quick-settings 2>/dev/null || true
         gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-left 2>/dev/null || true
         gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-right 2>/dev/null || true
         gsettings reset org.gnome.desktop.wm.keybindings switch-to-workspace-up 2>/dev/null || true
@@ -725,7 +782,28 @@ restore_keybindings() {
         gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-right 2>/dev/null || true
         gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-up 2>/dev/null || true
         gsettings reset org.gnome.desktop.wm.keybindings move-to-monitor-down 2>/dev/null || true
+
+        local i
+        for i in {1..9}; do
+            gsettings reset org.gnome.shell.keybindings "switch-to-application-$i" 2>/dev/null || true
+            gsettings reset org.gnome.shell.keybindings "open-new-window-application-$i" 2>/dev/null || true
+        done
+        for i in {1..10}; do
+            gsettings reset org.gnome.desktop.wm.keybindings "switch-to-workspace-$i" 2>/dev/null || true
+            gsettings reset org.gnome.desktop.wm.keybindings "move-to-workspace-$i" 2>/dev/null || true
+        done
         ok "GNOME default keybindings restored."
+    fi
+
+    if [[ -d "$TOPBAR_SCHEMA_DIR" ]]; then
+        local i
+        for i in {1..10}; do
+            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+                gsettings set org.gnome.shell.extensions.mytopbar "workspace-switch-$i" "[]" 2>/dev/null || true
+            GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
+                gsettings set org.gnome.shell.extensions.mytopbar "workspace-move-$i" "[]" 2>/dev/null || true
+        done
+        ok "MyTopBar Super+number workspace bindings cleared."
     fi
 
     if have gnome-extensions && extension_is_installed "$APP_VIEW_EXT_UUID"; then
@@ -1024,7 +1102,9 @@ print_summary() {
 
 Useful notes:
   - Super opens the application grid.
-  - Super+Shift+Arrow keys switch workspaces.
+  - Super+1..9 (and Super+0) create the workspace on demand and switch to it.
+  - Super+Shift+1..9 (and Super+Shift+0) move the focused window there.
+  - MyTopBar shows an icon + the number of workspaces opened so far.
   - Starship, history, case-insensitive completion and aliases are loaded in
     new terminals.
   - Log out and back in if the GNOME extensions or keybindings do not refresh.
@@ -1096,7 +1176,7 @@ Commands:
   icons          Install Papirus-Dark and set it as the icon theme
   wallpaper      Copy wallpapers to ~/Pictures/wallpaper and set Default.*
   font           Install the JetBrainsMono Nerd Font
-  keybindings    Super -> app grid, Super+S -> next workspace
+  keybindings    Super -> app grid, Super+1..0 -> workspaces
   shell          Install Starship, Bash history/completion, aliases and tools
   restore        Restore the GNOME keybindings saved before setup
   menu           Show the interactive menu

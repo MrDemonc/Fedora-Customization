@@ -28,6 +28,7 @@ Minimalist and modern top bar with translucent acrylic glassmorphism aesthetics.
 - **Active Application**: Live window tracking displaying active app name and title.
 - **Smart Auto-Hide**: Automatically hides when maximized or fullscreen windows are active and reveals when moving cursor to the top edge. Cleanly handles minimized and background windows without unexpected popups.
 - **Workspace Overview Integration**: Smoothly fades out during GNOME Workspaces and Applications grid.
+- **Workspace Indicator**: Compact icon plus the number of existing/opened workspaces, updated live as lazy workspaces are created.
 - **Centered Clock & Calendar**: Customizable time and date formatting with direct native calendar integration.
 - **Spotlight Search**: Fast integrated file and application search accessible anytime with `Super + Space`.
 - **Hardware Controls**: Interactive indicators for Wi-Fi, Bluetooth, Power Profiles, and high-definition Cairo battery graphics.
@@ -119,7 +120,7 @@ What it does:
 - **Wallpapers**: copies the repository's `wallpapers/` folder to `~/Pictures/wallpaper` (localized as `~/Imágenes/wallpaper` on Spanish systems) and sets the file named `Default.*` as the desktop background.
 - **JetBrainsMono Nerd Font v3.5.1** from the official Nerd Fonts release, installed in `~/.local/share/fonts`. It is used **only by the terminal**, in **Bold 10 pt** (Ptyxis, GNOME Terminal and kitty); the desktop monospace font is left untouched.
 - **Super opens the application grid** instead of the workspace overview. This uses the small [`Start Overlay in Application View`](https://extensions.gnome.org/extension/5040/start-overlay-in-application-view/) extension, because GNOME cannot bind a modifier-only key through GSettings.
-- **Super+S switches to the next workspace** and **Super+Shift+S to the previous one**. Quick Settings is moved to `Super+Q` so it does not steal the shortcut.
+- **Hyprland-style lazy workspaces**: start with one workspace and create new ones on demand. `Super+1..9` / `Super+0` create workspace N if needed and switch to it; `Super+Shift+1..9` / `Super+Shift+0` move the focused window to that workspace and follow it. GNOME's default `Super+number` dash/dock application shortcuts are cleared. Quick Settings stays on `Super+S`.
 - **Omarchy-inspired shell**:
   - [Starship](https://starship.rs/) prompt with Omarchy's theme.
   - Persistent command history shared between terminals, with arrow-key prefix search.

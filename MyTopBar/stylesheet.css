@@ -127,6 +127,19 @@
     padding-left: 2px;
 }
 
+.wave-topbar-workspaces {
+    spacing: 3px;
+    padding: 0 6px;
+    margin-right: 2px;
+}
+
+.wave-topbar-workspace-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: inherit;
+    text-shadow: none !important;
+}
+
 .wave-topbar-clock-btn {
     padding: 0 8px;
     margin-left: 4px;

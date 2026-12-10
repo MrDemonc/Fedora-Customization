@@ -87,6 +87,156 @@ function getAppFromSource(source) {
     return null;
 }
 
+// Normalize desktop IDs coming from RPM, Flatpak, Snap or window-backed apps.
+// Examples: "firefox.desktop" -> "firefox",
+//           "firefox_firefox.desktop" (Snap) -> "firefox",
+//           "org.mozilla.firefox.desktop" -> "org.mozilla.firefox".
+function normalizeAppId(id) {
+    if (!id)
+        return '';
+
+    let value = String(id).toLowerCase().trim();
+    value = value.replace(/\.desktop$/, '');
+    // Snap desktop IDs use the "<app>_<instance>" pattern.
+    value = value.replace(/^([a-z0-9][a-z0-9-]*)_[a-z0-9][a-z0-9._-]*$/, '$1');
+    return value;
+}
+
+function getAppIdentifiers(app) {
+    // Strong identifiers come from the app/desktop entry itself.
+    // Window identifiers are kept separate because many apps (Electron,
+    // Java, Wine...) share generic WM_CLASS values.
+    const strongIds = new Set();
+    const windowIds = new Set();
+    const names = new Set();
+
+    const addId = (target, value) => {
+        if (!value)
+            return;
+        const raw = String(value).toLowerCase().trim();
+        if (!raw)
+            return;
+        target.add(raw);
+        target.add(raw.replace(/\.desktop$/, ''));
+        const normalized = normalizeAppId(raw);
+        if (normalized)
+            target.add(normalized);
+    };
+
+    if (!app)
+        return { strongIds, windowIds, ids: strongIds, names };
+
+    addId(strongIds, typeof app.get_id === 'function' ? app.get_id() : null);
+
+    const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
+    addId(strongIds, appInfo?.get_id?.());
+    addId(strongIds, appInfo?.get_startup_wm_class?.());
+
+    try {
+        const filename = appInfo?.get_filename?.();
+        if (filename)
+            addId(strongIds, GLib.path_get_basename(filename));
+    } catch (e) {
+        // ignore
+    }
+
+    const name = typeof app.get_name === 'function' ? app.get_name() : null;
+    if (name)
+        names.add(name.toLowerCase().trim());
+
+    try {
+        for (const win of app.get_windows?.() || []) {
+            addId(windowIds, win.get_wm_class?.());
+            addId(windowIds, win.get_wm_class_instance?.());
+            addId(windowIds, win.get_sandboxed_app_id?.());
+            addId(windowIds, win.get_gtk_application_id?.());
+        }
+    } catch (e) {
+        // ignore
+    }
+
+    const ids = new Set([...strongIds, ...windowIds]);
+    return { strongIds, windowIds, ids, names };
+}
+
+function idLooksRelated(a, b) {
+    if (!a || !b || a.length < 3 || b.length < 3)
+        return false;
+    if (a === b)
+        return true;
+    // Only accept a prefix when it ends on an ID separator, so that
+    // "org.gnome.Nautilus" does not match "org.gnome.NautilusPreviewer".
+    return a.startsWith(`${b}-`) || b.startsWith(`${a}-`) ||
+           a.startsWith(`${b}.`) || b.startsWith(`${a}.`) ||
+           a.startsWith(`${b}_`) || b.startsWith(`${a}_`);
+}
+
+function appsReferToSameApp(appA, appB) {
+    if (!appA || !appB)
+        return false;
+    if (appA === appB)
+        return true;
+
+    const a = getAppIdentifiers(appA);
+    const b = getAppIdentifiers(appB);
+
+    const setsMatch = (setA, setB) => {
+        for (const id of setA) {
+            for (const otherId of setB) {
+                if (idLooksRelated(id, otherId))
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    // Compare desktop-entry IDs against each other, and against the window
+    // classes owned by the other app (the usual Snap/Flatpak mismatch case).
+    if (setsMatch(a.strongIds, b.strongIds) ||
+        setsMatch(a.strongIds, b.windowIds) ||
+        setsMatch(a.windowIds, b.strongIds))
+        return true;
+
+    // Different Shell.App instances can still own the same windows
+    // (Flatpak/Snap wrappers or window-backed apps).
+    try {
+        const winsA = appA.get_windows?.() || [];
+        const winsB = appB.get_windows?.() || [];
+        if (winsA.length > 0 && winsB.length > 0) {
+            const windowsB = new Set(winsB);
+            if (winsA.some(win => windowsB.has(win)))
+                return true;
+        }
+
+        const tracker = Shell.WindowTracker.get_default();
+        for (const win of winsA) {
+            if (tracker.get_app_for_window(win) === appB)
+                return true;
+        }
+        for (const win of winsB) {
+            if (tracker.get_app_for_window(win) === appA)
+                return true;
+        }
+    } catch (e) {
+        // ignore
+    }
+
+    // Last-resort name-based fallback for apps whose desktop IDs differ
+    // between packagings (e.g. "Firefox" vs "Firefox Web Browser").
+    for (const name of a.names) {
+        if (name.length < 4)
+            continue;
+        for (const otherName of b.names) {
+            if (otherName.length < 4)
+                continue;
+            if (name === otherName || name.includes(otherName) || otherName.includes(name))
+                return true;
+        }
+    }
+
+    return false;
+}
+
 function getWindowsForApp(app, item) {
     if (!app)
         return [];
@@ -99,49 +249,52 @@ function getWindowsForApp(app, item) {
     if (windows.length > 0)
         return windows;
 
-    // Advanced fallback for Snap, Flatpak, and mismatched WM_CLASS (e.g. Spotify, Discord, etc.)
-    const appId = (app.get_id?.() || '').toLowerCase();
-    const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
-    const startupWm = (appInfo?.get_startup_wm_class?.() || '').toLowerCase();
-    const baseId = appId
-        .replace(/^([a-z0-9_-]+)_[a-z0-9_-]+\.desktop$/, '$1.desktop')
-        .replace(/\.desktop$/, '');
+    const appSystem = Shell.AppSystem.get_default();
 
-    // 1. Check if any running app in AppSystem matches this app/item
+    // Advanced fallback for Snap, Flatpak, and mismatched WM_CLASS
+    // (e.g. Spotify, Discord, Brave, Firefox ESR, etc.)
+    // If the pinned Shell.App and the running Shell.App are represented by
+    // different IDs, find the running app that really owns those windows.
     try {
-        const running = Shell.AppSystem.get_default().get_running();
-        for (const rApp of running) {
-            if (rApp === app) continue;
-            const rId = (rApp.get_id?.() || '').toLowerCase();
-            const rBaseId = rId
-                .replace(/^([a-z0-9_-]+)_[a-z0-9_-]+\.desktop$/, '$1.desktop')
-                .replace(/\.desktop$/, '');
-            if (baseId && rBaseId && (baseId === rBaseId || appId.includes(rBaseId) || rId.includes(baseId))) {
-                const rWins = rApp.get_windows();
-                if (rWins && rWins.length > 0)
-                    return rWins;
-            }
+        for (const runningApp of appSystem.get_running()) {
+            if (runningApp === app)
+                continue;
+            if (!appsReferToSameApp(app, runningApp))
+                continue;
+            const runningWindows = runningApp.get_windows() || [];
+            if (runningWindows.length > 0)
+                return runningWindows;
         }
     } catch (e) {}
 
-    // 2. Direct inspection of all open windows on display
+    // Direct inspection of all open windows on display
     try {
+        const { ids } = getAppIdentifiers(app);
         const allWins = global.display.get_tab_list(0, null);
-        const matched = allWins.filter(w => {
-            if (!w || w.is_override_redirect?.())
+        const matched = allWins.filter(win => {
+            if (!win || win.is_override_redirect?.())
                 return false;
-            const wmClass = (w.get_wm_class?.() || '').toLowerCase();
-            const wmInst = (w.get_wm_class_instance?.() || '').toLowerCase();
-            const sandboxed = (w.get_sandboxed_app_id?.() || '').toLowerCase();
 
-            if (startupWm && (wmClass === startupWm || wmInst === startupWm))
-                return true;
-            if (baseId && (wmClass === baseId || wmInst === baseId))
-                return true;
-            if (wmClass && (appId.includes(wmClass) || (baseId && baseId.includes(wmClass))))
-                return true;
-            if (sandboxed && (appId.includes(sandboxed) || (baseId && baseId.includes(sandboxed))))
-                return true;
+            const candidates = [
+                win.get_wm_class?.(),
+                win.get_wm_class_instance?.(),
+                win.get_sandboxed_app_id?.(),
+                win.get_gtk_application_id?.(),
+            ];
+
+            for (const candidate of candidates) {
+                if (!candidate)
+                    continue;
+                const raw = String(candidate).toLowerCase().trim();
+                if (!raw)
+                    continue;
+                if (ids.has(raw) || ids.has(normalizeAppId(raw)))
+                    return true;
+                for (const id of ids) {
+                    if (idLooksRelated(id, raw) || idLooksRelated(id, normalizeAppId(raw)))
+                        return true;
+                }
+            }
             return false;
         });
         if (matched.length > 0)
@@ -1049,69 +1202,36 @@ export default class MacWaveDockExtension extends Extension {
         if (this._settings.get_boolean('show-running')) {
             const running = appSystem.get_running();
 
-            const doesAppMatchAnyFavorite = (app) => {
+            const doesAppMatchAnyFavorite = app => {
                 if (!app)
                     return false;
+
                 const id = app.get_id?.();
                 if (id && favoritesManager.isFavorite(id))
                     return true;
 
-                const appId = (id || '').toLowerCase();
-                const baseId = appId
-                    .replace(/^([a-z0-9_-]+)_[a-z0-9_-]+\.desktop$/, '$1.desktop')
-                    .replace(/\.desktop$/, '');
-                const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
-                const startupWm = (appInfo?.get_startup_wm_class?.() || '').toLowerCase();
-                const appWins = app.get_windows?.() || [];
-
-                for (const fav of favoriteApps) {
-                    if (!fav) continue;
-                    const fId = (fav.get_id?.() || '').toLowerCase();
-                    const fBaseId = fId
-                        .replace(/^([a-z0-9_-]+)_[a-z0-9_-]+\.desktop$/, '$1.desktop')
-                        .replace(/\.desktop$/, '');
-                    const fInfo = fav.app_info || (typeof fav.get_app_info === 'function' ? fav.get_app_info() : null);
-                    const fStartupWm = (fInfo?.get_startup_wm_class?.() || '').toLowerCase();
-
-                    // 1. Base ID / Snap prefix match (e.g. spotify_spotify vs spotify)
-                    if (baseId && fBaseId && (baseId === fBaseId || fId.includes(baseId) || appId.includes(fBaseId)))
-                        return true;
-
-                    // 2. Name match if both exist
-                    const aName = (app.get_name?.() || '').toLowerCase();
-                    const fName = (fav.get_name?.() || '').toLowerCase();
-                    if (aName && fName && aName === fName && aName.length > 2)
-                        return true;
-
-                    // 3. Startup WM Class match
-                    if (startupWm && (fId.includes(startupWm) || fBaseId === startupWm || fStartupWm === startupWm))
-                        return true;
-                    if (fStartupWm && (appId.includes(fStartupWm) || baseId === fStartupWm))
-                        return true;
-
-                    // 4. Windows of running app matching favorite ID, baseId, or startupWm
-                    for (const win of appWins) {
-                        const wmClass = (win.get_wm_class?.() || '').toLowerCase();
-                        const wmInst = (win.get_wm_class_instance?.() || '').toLowerCase();
-                        const sandboxed = (win.get_sandboxed_app_id?.() || '').toLowerCase();
-                        if (wmClass && (fId.includes(wmClass) || fBaseId === wmClass || (fStartupWm && fStartupWm === wmClass)))
-                            return true;
-                        if (wmInst && (fId.includes(wmInst) || fBaseId === wmInst || (fStartupWm && fStartupWm === wmInst)))
-                            return true;
-                        if (sandboxed && (fId.includes(sandboxed) || fBaseId === sandboxed))
-                            return true;
-                    }
-                }
-
-                return false;
+                return favoriteApps.some(favorite => appsReferToSameApp(app, favorite));
             };
 
+            const seenRunningApps = [];
             const unpinnedRunning = running.filter(app => {
                 const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
                 const hasWins = (app.get_windows?.()?.length || 0) > 0;
                 if (!appInfo && !hasWins)
                     return false;
-                return !doesAppMatchAnyFavorite(app) && (!appInfo || appInfo.should_show());
+
+                // Never add a second icon for an app that is already pinned.
+                if (doesAppMatchAnyFavorite(app))
+                    return false;
+                if (!appInfo || !appInfo.should_show())
+                    return false;
+
+                // And never add the same running app twice (different wrappers).
+                if (seenRunningApps.some(other => appsReferToSameApp(app, other)))
+                    return false;
+
+                seenRunningApps.push(app);
+                return true;
             });
 
             if (unpinnedRunning.length > 0 && (favoriteApps.length > 0 || this._items.length > 0)) {
@@ -1715,7 +1835,7 @@ export default class MacWaveDockExtension extends Extension {
             const appId = app.get_id();
             const favorites = AppFavorites.getAppFavorites();
             const isFav = favorites.isFavorite(appId);
-            const windows = app.get_windows();
+            const windows = getWindowsForApp(app, item);
 
             // Header: App name
             const header = new PopupMenu.PopupMenuItem(app.get_name(), { reactive: false });

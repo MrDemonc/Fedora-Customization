@@ -56,6 +56,10 @@ export default class WaveTopBarExtension extends Extension {
         this._blurEffect = null;
         this._topBarBg = null;
         this._contentBox = null;
+        // Invisible actor used only to reserve the work-area space below the
+        // bar while it is visible, so maximized windows are never covered.
+        this._strutActor = null;
+        this._strutReserved = false;
         this._contextMenu = null;
         this._contextAnchor = null;
         this._systemMenu = null;
@@ -156,16 +160,37 @@ export default class WaveTopBarExtension extends Extension {
         this._buildTopBar();
         this._applyBlur();
 
-        // Add top bar directly to Chrome above all windows
-        const autohide = this._settings.get_boolean('autohide-in-fullscreen-or-maximized');
-
+        // Add top bar directly to Chrome above all windows.
+        // The bar itself must not create struts while it animates; a separate
+        // invisible actor reserves the exact work-area height instead.
         Main.layoutManager.addTopChrome(this._topBar, {
-            affectsStruts: !autohide,
+            affectsStruts: false,
             trackFullscreen: true,
         });
 
-        // Position immediately
+        this._strutActor = new St.Widget({
+            name: 'wave-topbar-strut',
+            reactive: false,
+            opacity: 0,
+        });
+
+        // GNOME Shell 51 dropped the `affectsInputRegion` parameter (the
+        // input-region API is X11-only now), while 45–50 accept it. Detect
+        // support from the already tracked actors to stay compatible.
+        const strutParams = {
+            affectsStruts: true,
+            trackFullscreen: false,
+        };
+        const supportsInputRegionParam = Main.layoutManager._trackedActors?.some(
+            data => Object.prototype.hasOwnProperty.call(data, 'affectsInputRegion'));
+        if (supportsInputRegionParam)
+            strutParams.affectsInputRegion = false;
+
+        Main.layoutManager.addTopChrome(this._strutActor, strutParams);
+
+        // Position immediately and reserve the work-area space below the bar.
         this._updateBarPosition();
+        this._setStrutReserved(true);
 
         // Setup hardware monitors (Pure DBus + NM + BT)
         this._setupHardwareMonitors();
@@ -5545,11 +5570,39 @@ export default class WaveTopBarExtension extends Extension {
             return;
 
         const barHeight = this._barHeight || 26;
-        this._topBar.set_position(monitor.x, monitor.y);
         this._topBar.set_size(monitor.width, barHeight);
+
+        // Keep the bar off-screen if it is currently auto-hidden; otherwise
+        // it would reserve a strut again after a monitor/height change.
+        const y = this._isBarHidden ? monitor.y - barHeight : monitor.y;
+        this._topBar.set_position(monitor.x, y);
+        this._topBar.opacity = this._isBarHidden ? 0 : 255;
+
+        if (this._strutActor) {
+            this._strutActor.set_position(monitor.x, monitor.y);
+            this._strutActor.set_size(monitor.width, this._strutReserved ? barHeight : 0);
+        }
+
+        Main.layoutManager._queueUpdateRegions();
     }
 
-    _updateTopBarStruts(autohideEnabled) {
+    _setStrutReserved(reserved) {
+        if (this._strutReserved === reserved)
+            return;
+
+        this._strutReserved = reserved;
+
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (this._strutActor && monitor) {
+            const barHeight = this._barHeight || 26;
+            this._strutActor.set_position(monitor.x, monitor.y);
+            this._strutActor.set_size(monitor.width, reserved ? barHeight : 0);
+        }
+
+        Main.layoutManager._queueUpdateRegions();
+    }
+
+    _updateTopBarStruts(_autohideEnabled) {
         if (!this._topBar)
             return;
 
@@ -5557,15 +5610,17 @@ export default class WaveTopBarExtension extends Extension {
             const idx = Main.layoutManager._findActor(this._topBar);
             if (idx !== -1) {
                 const data = Main.layoutManager._trackedActors[idx];
-                const affects = !autohideEnabled;
-                if (data && data.affectsStruts !== affects) {
-                    data.affectsStruts = affects;
+                // Only the dedicated strut actor should reserve space.
+                if (data && data.affectsStruts) {
+                    data.affectsStruts = false;
                     Main.layoutManager._queueUpdateRegions();
                 }
             }
         } catch (e) {
             // ignore
         }
+
+        this._setStrutReserved(!this._isBarHidden);
     }
 
     _trackFocusWindow() {
@@ -5926,6 +5981,11 @@ export default class WaveTopBarExtension extends Extension {
         const targetY = monitor ? monitor.y : 0;
 
         this._isBarHidden = false;
+
+        // Reserve the space *before* sliding the bar in, so maximized windows
+        // are pushed down instead of being covered during the animation.
+        this._setStrutReserved(true);
+
         this._topBar.remove_all_transitions();
         this._topBar.ease({
             y: targetY,
@@ -5936,8 +5996,16 @@ export default class WaveTopBarExtension extends Extension {
     }
 
     _hideTopBarAnimated() {
-        if (!this._topBar || this._isBarHidden)
+        if (!this._topBar)
             return;
+
+        if (this._isBarHidden) {
+            // If no hide transition is running anymore, make sure a strut
+            // left over from an interrupted transition is released.
+            if (!this._topBar.get_transition('y'))
+                this._setStrutReserved(false);
+            return;
+        }
 
         const monitor = Main.layoutManager.primaryMonitor;
         const barHeight = this._barHeight || 26;
@@ -5951,6 +6019,12 @@ export default class WaveTopBarExtension extends Extension {
             opacity: 0,
             duration: 200,
             mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onStopped: () => {
+                // Only release the reserve if the bar is still meant to be
+                // hidden (the user may have re-revealed it mid-animation).
+                if (this._isBarHidden)
+                    this._setStrutReserved(false);
+            },
         });
     }
 
@@ -6104,6 +6178,17 @@ export default class WaveTopBarExtension extends Extension {
             this._topBarBg = null;
             this._contentBox = null;
             this._batteryDrawing = null;
+        }
+
+        if (this._strutActor) {
+            try {
+                Main.layoutManager.removeChrome(this._strutActor);
+                this._strutActor.destroy();
+            } catch (e) {
+                // ignore
+            }
+            this._strutActor = null;
+            this._strutReserved = false;
         }
 
         // Restore panelBox struts

@@ -304,6 +304,32 @@ function getWindowsForApp(app, item) {
     return [];
 }
 
+// Windows of an app ordered like GNOME's window switcher: most recently
+// used first, then any remaining (e.g. minimized or on other workspaces).
+function getWindowsInOrder(app, item) {
+    const windows = getWindowsForApp(app, item);
+    if (windows.length <= 1)
+        return windows;
+
+    const ordered = [];
+    try {
+        const tabList = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null) || [];
+        for (const win of tabList) {
+            if (windows.includes(win) && !ordered.includes(win))
+                ordered.push(win);
+        }
+    } catch (e) {
+        // ignore
+    }
+
+    for (const win of windows) {
+        if (!ordered.includes(win))
+            ordered.push(win);
+    }
+
+    return ordered;
+}
+
 function updateWindowGeometryForApp(app, item) {
     if (!app || !item)
         return;
@@ -338,7 +364,7 @@ function handleAppClick(app, item) {
     if (!app)
         return;
 
-    const windows = getWindowsForApp(app, item);
+    const windows = getWindowsInOrder(app, item);
     if (windows.length === 0) {
         // App is not running: launch it
         app.activate();
@@ -355,7 +381,8 @@ function handleAppClick(app, item) {
         // App is focused: minimize directly towards the dock icon!
         focusWindow.minimize();
     } else {
-        // App is not focused: bring most recent window to front and unminimize
+        // App is not focused: bring the most recently used visible window
+        // to front (falling back to the most recent minimized one).
         let targetWin = windows.find(w => !w.minimized) || windows[0];
         if (targetWin.minimized) {
             targetWin.unminimize();
@@ -1526,6 +1553,7 @@ export default class MacWaveDockExtension extends Extension {
 
         item._app = app;
         item._isPinned = isPinned;
+        item._suppressClick = false;
         item.set_pivot_point(0.5, 1.0);
 
         const itemBox = new St.BoxLayout({
@@ -1565,21 +1593,61 @@ export default class MacWaveDockExtension extends Extension {
 
         // 100% Reliable click using native St.Button 'clicked' signal
         item.connect('clicked', () => {
+            // An Alt+click was already handled on button-press; ignore the
+            // synthetic 'clicked' that follows the release.
+            if (item._suppressClick) {
+                item._suppressClick = false;
+                return;
+            }
             if (Main.overview.visible)
                 Main.overview.hide();
             handleAppClick(app, item);
         });
 
-        // Right-click and middle-click handling
+        // Right-click, middle-click and Alt+left-click handling
         item.connect('button-press-event', (actor, event) => {
             const btn = event.get_button();
             if (btn === 3) {
                 this._showContextMenu(item, app, false);
                 return Clutter.EVENT_STOP;
-            } else if (btn === 2) {
-                app.open_new_window(-1);
+            }
+
+            const state = event.get_state();
+            const altPressed = (state & Clutter.ModifierType.MOD1_MASK) !== 0;
+            const isWindowListClick = btn === 2 || (btn === 1 && altPressed);
+
+            if (isWindowListClick) {
+                const windows = getWindowsForApp(app, item);
+
+                // With more than one window, show the window picker so
+                // minimized windows are not lost and can be chosen directly.
+                if (windows.length > 1) {
+                    if (btn === 1)
+                        item._suppressClick = true;
+                    this._showWindowListMenu(item, app);
+                    return Clutter.EVENT_STOP;
+                }
+
+                // Middle-click keeps its "new window" behavior for a single
+                // (or no) window; Alt+click behaves like a normal click.
+                if (btn === 2) {
+                    if (windows.length === 0)
+                        app.activate();
+                    else
+                        app.open_new_window(-1);
+                } else {
+                    item._suppressClick = true;
+                    if (Main.overview.visible)
+                        Main.overview.hide();
+                    handleAppClick(app, item);
+                }
                 return Clutter.EVENT_STOP;
             }
+
+            // A normal left click must not inherit a stale suppression flag.
+            if (btn === 1)
+                item._suppressClick = false;
+
             return Clutter.EVENT_PROPAGATE;
         });
 
@@ -1890,6 +1958,75 @@ export default class MacWaveDockExtension extends Extension {
                 if (!this._isMouseInDockArea()) {
                     this._startHideDebounce();
                 }
+            } else {
+                this._scheduleCheck();
+            }
+        });
+
+        menu.open();
+    }
+
+    _showWindowListMenu(item, app) {
+        if (this._contextMenu) {
+            this._contextMenu.close();
+            this._contextMenu.destroy();
+            this._contextMenu = null;
+        }
+
+        const windows = getWindowsInOrder(app, item);
+        if (windows.length === 0)
+            return;
+
+        const menu = new PopupMenu.PopupMenu(item, 0.5, St.Side.TOP);
+        this._contextMenu = menu;
+        this._menuManager.addMenu(menu);
+        Main.uiGroup.add_child(menu.actor);
+
+        const header = new PopupMenu.PopupMenuItem(app.get_name(), { reactive: false });
+        menu.addMenuItem(header);
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        const focusWindow = global.display.get_focus_window();
+
+        windows.forEach((win, index) => {
+            let title = win.get_title?.() || win.get_wm_class?.() || _('Ventana');
+            title = String(title).replace(/\s+/g, ' ').trim() || _('Ventana');
+            if (title.length > 64)
+                title = `${title.slice(0, 61)}…`;
+
+            let label = `${index + 1}. ${title}`;
+            if (win.minimized)
+                label += `  ${_('(minimizada)')}`;
+
+            const winItem = new PopupMenu.PopupMenuItem(label);
+            if (win === focusWindow)
+                winItem.setOrnament(PopupMenu.Ornament.DOT);
+
+            winItem.connect('activate', () => {
+                try {
+                    if (win.minimized)
+                        win.unminimize();
+                    Main.activateWindow(win);
+                } catch (e) {
+                    // The window may have been closed since the menu opened
+                }
+            });
+
+            menu.addMenuItem(winItem);
+        });
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        const newWinItem = new PopupMenu.PopupMenuItem(_('Nueva ventana'));
+        newWinItem.connect('activate', () => app.open_new_window(-1));
+        menu.addMenuItem(newWinItem);
+
+        menu.connect('destroy', () => {
+            if (this._contextMenu === menu)
+                this._contextMenu = null;
+            if (this._dockTracker) {
+                if (!this._isMouseInDockArea())
+                    this._startHideDebounce();
             } else {
                 this._scheduleCheck();
             }

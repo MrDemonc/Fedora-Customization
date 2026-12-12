@@ -42,6 +42,7 @@ Compact macOS-style dock with fluid wave magnification animation.
 - **Smart Auto-Hide**: Edge-triggered reveal (`pointerTracker`) when maximized or fullscreen windows are active.
 - **App Drawer**: Grid button at the beginning of the dock to open GNOME's application launcher.
 - **Favorite & Running Apps**: Pinned favorites and running apps with focused/running indicator dots, minimize, and restore support.
+- **Window Previews**: Left-click (or Alt+click) an app with multiple windows to open a horizontal preview strip with compact live thumbnails, a clear focus highlight on the active window, and an “x” button to close each window.
 - **Mounted Volumes**: Automatic detection of external USB drives and disks with one-click unmount/eject.
 - **Integrated Trash Bin**: Live empty and full trash status with direct file manager access.
 - **Dash Replacement**: Cleanly replaces the default GNOME Overview dash.

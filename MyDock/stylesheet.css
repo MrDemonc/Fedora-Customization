@@ -100,3 +100,139 @@
     border-radius: 8px;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
+
+/* Horizontal window preview picker (left click on a multi-window app) */
+.wave-dock-window-preview {
+    background-color: rgba(24, 24, 28, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 16px;
+    padding: 8px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+}
+
+.wave-dock-window-preview-light {
+    background-color: rgba(246, 246, 248, 0.96);
+    border-color: rgba(0, 0, 0, 0.14);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.28);
+}
+
+.wave-dock-window-preview-row {
+    spacing: 8px;
+}
+
+.wave-dock-window-preview-item {
+    padding: 5px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+/* Clickable area of each preview (thumbnail + title) */
+.wave-dock-window-preview-hit {
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    box-shadow: none;
+}
+
+.wave-dock-window-preview-hit:hover {
+    background-color: rgba(255, 255, 255, 0.10);
+}
+
+/* Currently focused window: clear accent border + tinted background */
+.wave-dock-window-preview-item-active {
+    border-color: #5bc0be;
+    background-color: rgba(91, 192, 190, 0.16);
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-item {
+    background-color: rgba(0, 0, 0, 0.04);
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-hit:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-item-active {
+    border-color: #2f8f8d;
+    background-color: rgba(47, 143, 141, 0.15);
+}
+
+.wave-dock-window-preview-item-box {
+    spacing: 5px;
+}
+
+.wave-dock-window-preview-thumb {
+    background-color: rgba(0, 0, 0, 0.4);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-thumb {
+    background-color: rgba(0, 0, 0, 0.08);
+    border-color: rgba(0, 0, 0, 0.12);
+}
+
+.wave-dock-window-preview-title-row {
+    spacing: 4px;
+}
+
+.wave-dock-window-preview-title {
+    color: rgba(255, 255, 255, 0.92);
+    font-size: 0.72em;
+    font-weight: 500;
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-title {
+    color: rgba(0, 0, 0, 0.85);
+}
+
+.wave-dock-window-preview-item-active .wave-dock-window-preview-title {
+    color: #7fe3e1;
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-item-active .wave-dock-window-preview-title {
+    color: #1f6f6d;
+}
+
+/* Floating close button on each preview */
+.wave-dock-window-preview-close {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background-color: rgba(18, 18, 22, 0.82);
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.wave-dock-window-preview-close:hover {
+    background-color: #d93b40;
+    border-color: rgba(255, 255, 255, 0.6);
+}
+
+.wave-dock-window-preview-close:active {
+    background-color: #b52e33;
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-close {
+    background-color: rgba(255, 255, 255, 0.92);
+    border-color: rgba(0, 0, 0, 0.22);
+    color: rgba(0, 0, 0, 0.82);
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-close:hover {
+    background-color: #d93b40;
+    border-color: rgba(255, 255, 255, 0.6);
+    color: #ffffff;
+}
+
+.wave-dock-window-preview-minimized {
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.wave-dock-window-preview-light .wave-dock-window-preview-minimized {
+    color: rgba(0, 0, 0, 0.5);
+}

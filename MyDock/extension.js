@@ -21,6 +21,14 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import { PointerTracker } from './pointerTracker.js';
 
+// Window preview popover (horizontal thumbnails shown when clicking a
+// running app that owns more than one window).
+const PREVIEW_THUMB_MAX_WIDTH = 176;
+const PREVIEW_THUMB_MAX_HEIGHT = 110;
+const PREVIEW_THUMB_MIN_WIDTH = 92;
+const PREVIEW_ITEM_GAP = 8;
+const PREVIEW_POPUP_MARGIN = 10;
+
 function getAppIcon(app, size = 40) {
     if (app && typeof app.create_icon_texture === 'function') {
         try {
@@ -418,6 +426,18 @@ export default class MacWaveDockExtension extends Extension {
         this._tooltipSize = null;
         this._focusWin = null;
 
+        // Horizontal window preview popover
+        this._windowPreview = null;
+        this._windowPreviewRow = null;
+        this._windowPreviewItem = null;
+        this._windowPreviewApp = null;
+        this._windowPreviewWindows = [];
+        this._windowPreviewStageId = 0;
+        this._windowPreviewAppChangedId = 0;
+        // Windows the user asked to close from the strip. Their preview is
+        // removed immediately instead of waiting for the window manager.
+        this._windowPreviewClosing = new WeakSet();
+
         // Menu manager to handle click-outside closing
         this._menuManager = new PopupMenu.PopupMenuManager(this);
 
@@ -487,6 +507,7 @@ export default class MacWaveDockExtension extends Extension {
         // Overview visibility listener
         Main.overview.connectObject(
             'showing', () => {
+                this._closeWindowPreview();
                 if (this._settings.get_boolean('hide-overview-dash'))
                     Main.overview.dash.visible = false;
                 this._scheduleCheck();
@@ -544,23 +565,39 @@ export default class MacWaveDockExtension extends Extension {
                 this._updateRunningDots();
                 this._updateAllWindowGeometries();
                 this._trackFocusWindow();
+                this._updateWindowPreviewFocus();
             },
-            'window-created', () => this._scheduleCheck(),
+            'window-created', () => {
+                this._syncWindowPreview();
+                this._scheduleCheck();
+            },
             'restacked', () => this._scheduleCheck(),
             this
         );
 
         global.window_manager.connectObject(
             'size-changed', () => this._scheduleCheck(),
-            'minimize', () => this._scheduleCheck(),
-            'unminimize', () => this._scheduleCheck(),
-            'destroy', () => this._scheduleCheck(),
+            'minimize', () => {
+                this._syncWindowPreview();
+                this._scheduleCheck();
+            },
+            'unminimize', () => {
+                this._syncWindowPreview();
+                this._scheduleCheck();
+            },
+            'destroy', () => {
+                this._syncWindowPreview();
+                this._scheduleCheck();
+            },
             'map', () => this._scheduleCheck(),
             this
         );
 
         global.workspace_manager.connectObject(
-            'active-workspace-changed', () => this._scheduleCheck(),
+            'active-workspace-changed', () => {
+                this._syncWindowPreview();
+                this._scheduleCheck();
+            },
             this
         );
 
@@ -923,7 +960,10 @@ export default class MacWaveDockExtension extends Extension {
     }
 
     _isAnyMenuOpen() {
-        return Boolean(this._contextMenu && this._contextMenu.isOpen);
+        return Boolean(
+            (this._contextMenu && this._contextMenu.isOpen) ||
+            this._windowPreview
+        );
     }
 
     _clearItemsHover() {
@@ -1205,6 +1245,10 @@ export default class MacWaveDockExtension extends Extension {
     _buildDock() {
         if (!this._dockBox)
             return;
+
+        // The current items are about to be recreated; any popover anchored
+        // to them must be dismissed first.
+        this._closeWindowPreview();
 
         if (this._rebuildTimeoutId) {
             GLib.source_remove(this._rebuildTimeoutId);
@@ -1620,6 +1664,20 @@ export default class MacWaveDockExtension extends Extension {
             }
             if (Main.overview.visible)
                 Main.overview.hide();
+
+            // Clicking the same icon again closes its preview popover.
+            if (this._windowPreview && this._windowPreviewItem === item) {
+                this._closeWindowPreview();
+                return;
+            }
+
+            // Multi-window apps open a horizontal preview picker instead of
+            // immediately focusing a window.
+            if (getWindowsForApp(app, item).length > 1) {
+                this._showWindowPreview(item, app);
+                return;
+            }
+
             handleAppClick(app, item);
         });
 
@@ -1633,33 +1691,25 @@ export default class MacWaveDockExtension extends Extension {
 
             const state = event.get_state();
             const altPressed = (state & Clutter.ModifierType.MOD1_MASK) !== 0;
-            const isWindowListClick = btn === 2 || (btn === 1 && altPressed);
 
-            if (isWindowListClick) {
+            // Alt+left-click opens the same visual picker as a normal click,
+            // for users used to the old shortcut.
+            if (btn === 1 && altPressed) {
+                item._suppressClick = true;
                 const windows = getWindowsForApp(app, item);
-
-                // With more than one window, show the window picker so
-                // minimized windows are not lost and can be chosen directly.
-                if (windows.length > 1) {
-                    if (btn === 1)
-                        item._suppressClick = true;
-                    this._showWindowListMenu(item, app);
-                    return Clutter.EVENT_STOP;
-                }
-
-                // Middle-click keeps its "new window" behavior for a single
-                // (or no) window; Alt+click behaves like a normal click.
-                if (btn === 2) {
-                    if (windows.length === 0)
-                        app.activate();
-                    else
-                        app.open_new_window(-1);
-                } else {
-                    item._suppressClick = true;
-                    if (Main.overview.visible)
-                        Main.overview.hide();
+                if (windows.length > 0)
+                    this._toggleWindowPreview(item, app);
+                else
                     handleAppClick(app, item);
-                }
+                return Clutter.EVENT_STOP;
+            }
+
+            if (btn === 2) {
+                const windows = getWindowsForApp(app, item);
+                if (windows.length === 0)
+                    app.activate();
+                else
+                    app.open_new_window(-1);
                 return Clutter.EVENT_STOP;
             }
 
@@ -1896,6 +1946,8 @@ export default class MacWaveDockExtension extends Extension {
     }
 
     _showContextMenu(item, app, isTrash) {
+        this._closeWindowPreview();
+
         if (this._contextMenu) {
             this._contextMenu.close();
             this._contextMenu.destroy();
@@ -1994,14 +2046,516 @@ export default class MacWaveDockExtension extends Extension {
         menu.open();
     }
 
-    _showWindowListMenu(item, app) {
+    // --- HORIZONTAL WINDOW PREVIEW PICKER ---
+
+    _toggleWindowPreview(item, app) {
+        if (this._windowPreview && this._windowPreviewItem === item) {
+            this._closeWindowPreview();
+            return;
+        }
+        this._showWindowPreview(item, app);
+    }
+
+    _showWindowPreview(item, app) {
+        this._closeWindowPreview();
+
         if (this._contextMenu) {
             this._contextMenu.close();
             this._contextMenu.destroy();
             this._contextMenu = null;
         }
 
-        const windows = getWindowsInOrder(app, item);
+        const windows = getWindowsInOrder(app, item)
+            .filter(win => !this._windowPreviewClosing.has(win));
+        if (windows.length === 0)
+            return;
+
+        // Very old or modified Shell builds may not expose the preview
+        // actors; fall back to the classic text menu in that case.
+        if (!Shell.WindowPreview || !Shell.WindowPreviewLayout) {
+            this._showWindowListMenu(item, app);
+            return;
+        }
+
+        this._windowPreviewItem = item;
+        this._windowPreviewApp = app;
+
+        // The Shell.App window list is the authoritative source. Listening
+        // to it keeps the strip in sync when a window closes, opens or is
+        // moved between workspaces.
+        try {
+            this._windowPreviewAppChangedId = app.connect(
+                'windows-changed',
+                () => this._syncWindowPreview()
+            );
+        } catch (e) {
+            this._windowPreviewAppChangedId = 0;
+        }
+
+        const popup = new St.BoxLayout({
+            style_class: 'wave-dock-window-preview',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            track_hover: true,
+        });
+        if (this._isLightMode())
+            popup.add_style_class_name('wave-dock-window-preview-light');
+
+        this._windowPreview = popup;
+        this._windowPreviewRow = new St.BoxLayout({
+            style_class: 'wave-dock-window-preview-row',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            reactive: true,
+        });
+        popup.add_child(this._windowPreviewRow);
+
+        this._buildWindowPreviewItems(windows);
+
+        Main.uiGroup.add_child(popup);
+
+        this._positionWindowPreview();
+
+        popup.opacity = 0;
+        popup.ease({
+            opacity: 255,
+            duration: 140,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+
+        this._windowPreviewStageId = global.stage.connect(
+            'captured-event',
+            (actor, event) => this._onWindowPreviewCapturedEvent(event)
+        );
+
+        this._hideTooltip();
+    }
+
+    _buildWindowPreviewItems(windows) {
+        if (!this._windowPreviewRow)
+            return;
+
+        this._windowPreviewRow.destroy_all_children();
+        this._windowPreviewWindows = windows;
+
+        const monitor = Main.layoutManager.findMonitorForActor(this._windowPreviewItem) ||
+            Main.layoutManager.primaryMonitor;
+        const availableWidth = Math.max(
+            320,
+            (monitor?.width || 1280) - 2 * (PREVIEW_POPUP_MARGIN + 12)
+        );
+        const count = Math.max(1, windows.length);
+
+        // Approximate extra width per item (padding + borders + title).
+        const itemExtra = 22;
+        const gaps = (count - 1) * PREVIEW_ITEM_GAP;
+        let thumbWidth = PREVIEW_THUMB_MAX_WIDTH;
+        const estimatedWidth = count * (thumbWidth + itemExtra) + gaps;
+        if (estimatedWidth > availableWidth) {
+            thumbWidth = Math.floor((availableWidth - gaps) / count) - itemExtra;
+            thumbWidth = Math.max(PREVIEW_THUMB_MIN_WIDTH, thumbWidth);
+        }
+        const thumbHeight = Math.round(
+            thumbWidth * (PREVIEW_THUMB_MAX_HEIGHT / PREVIEW_THUMB_MAX_WIDTH)
+        );
+
+        for (const win of windows) {
+            const previewItem = this._createWindowPreviewItem(win, thumbWidth, thumbHeight);
+            if (previewItem)
+                this._windowPreviewRow.add_child(previewItem);
+        }
+
+        this._updateWindowPreviewFocus();
+    }
+
+    _createWindowPreviewItem(win, thumbWidth, thumbHeight) {
+        // The wrapper uses a BinLayout so the close button can float over
+        // the top-right corner without being a child of the activation
+        // button (that would make both buttons react to the same click).
+        const item = new St.Widget({
+            style_class: 'wave-dock-window-preview-item',
+            reactive: true,
+            track_hover: true,
+        });
+        item.layout_manager = new Clutter.BinLayout();
+        item._window = win;
+
+        const activateButton = new St.Button({
+            style_class: 'wave-dock-window-preview-hit',
+            reactive: true,
+            can_focus: true,
+            track_hover: true,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+        });
+        item.add_child(activateButton);
+
+        const box = new St.BoxLayout({
+            style_class: 'wave-dock-window-preview-item-box',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        activateButton.set_child(box);
+
+        const frame = new St.Widget({
+            style_class: 'wave-dock-window-preview-thumb',
+            width: thumbWidth,
+            height: thumbHeight,
+            clip_to_allocation: true,
+            reactive: false,
+        });
+        frame.layout_manager = new Clutter.BinLayout();
+
+        const preview = this._createWindowPreviewActor(win, thumbWidth, thumbHeight);
+        if (preview) {
+            frame.add_child(preview);
+        } else {
+            let fallback = null;
+            try {
+                fallback = getAppIcon(this._windowPreviewApp,
+                    Math.min(48, Math.round(thumbHeight * 0.45)));
+            } catch (e) {
+                fallback = null;
+            }
+            if (fallback)
+                frame.add_child(fallback);
+        }
+        box.add_child(frame);
+
+        const titleRow = new St.BoxLayout({
+            style_class: 'wave-dock-window-preview-title-row',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            width: thumbWidth,
+        });
+
+        const rawTitle = String(
+            win.get_title?.() || win.get_wm_class?.() || _('Ventana')
+        ).replace(/\s+/g, ' ').trim() || _('Ventana');
+
+        const label = new St.Label({
+            style_class: 'wave-dock-window-preview-title',
+            text: this._truncateTitle(rawTitle, 26),
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        titleRow.add_child(label);
+
+        if (win.minimized) {
+            const minimizedIcon = new St.Icon({
+                style_class: 'wave-dock-window-preview-minimized',
+                icon_name: 'window-minimize-symbolic',
+                icon_size: 11,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            titleRow.add_child(minimizedIcon);
+        }
+
+        box.add_child(titleRow);
+
+        activateButton.connect('clicked', () => this._activatePreviewWindow(win));
+
+        // Floating "x" close button, drawn above the activation button.
+        const closeButton = new St.Button({
+            style_class: 'wave-dock-window-preview-close',
+            reactive: true,
+            can_focus: false,
+            track_hover: true,
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.END,
+            y_align: Clutter.ActorAlign.START,
+            child: new St.Icon({
+                icon_name: 'window-close-symbolic',
+                icon_size: 12,
+            }),
+        });
+        closeButton.translation_x = -7;
+        closeButton.translation_y = 7;
+        closeButton.connect('clicked', () => this._closePreviewWindow(win));
+        item.add_child(closeButton);
+
+        return item;
+    }
+
+    _closePreviewWindow(win) {
+        if (!win)
+            return;
+
+        // Hide the preview immediately. Waiting for the window manager's
+        // 'destroy' signal can leave a stale strip on screen while the
+        // application takes its time to release the window.
+        this._windowPreviewClosing.add(win);
+        this._syncWindowPreview();
+
+        try {
+            win.delete(global.get_current_time());
+        } catch (e) {
+            // The window may have already been closed.
+        }
+
+        // If the application kept the window alive (e.g. it is asking for
+        // confirmation), put its preview back once the close request settles.
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            if (!this._windowPreviewClosing.has(win))
+                return GLib.SOURCE_REMOVE;
+
+            let stillOpen = false;
+            try {
+                stillOpen = Boolean(win.get_compositor_private());
+            } catch (e) {
+                stillOpen = false;
+            }
+
+            this._windowPreviewClosing.delete(win);
+            if (stillOpen)
+                this._syncWindowPreview();
+
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _createWindowPreviewActor(win, thumbWidth, thumbHeight) {
+        let preview = null;
+        let container = null;
+
+        try {
+            container = new Clutter.Actor();
+            preview = new Shell.WindowPreview({
+                reactive: false,
+                can_focus: false,
+                window_container: container,
+            });
+            container.layout_manager = new Shell.WindowPreviewLayout();
+        } catch (e) {
+            if (preview)
+                preview.destroy();
+            return null;
+        }
+
+        let clone = null;
+        try {
+            clone = container.layout_manager.add_window(win);
+        } catch (e) {
+            clone = null;
+        }
+
+        if (!clone) {
+            preview.destroy();
+            return null;
+        }
+
+        // The live window texture must not steal pointer events from the
+        // preview button that wraps it.
+        try {
+            Shell.util_set_hidden_from_pick(clone, true);
+        } catch (e) {
+            // ignore
+        }
+
+        preview.add_child(container);
+
+        const bbox = container.layout_manager.bounding_box;
+        let naturalWidth = bbox ? bbox.get_width() : 0;
+        let naturalHeight = bbox ? bbox.get_height() : 0;
+
+        if (!naturalWidth || !naturalHeight) {
+            try {
+                const rect = win.get_frame_rect();
+                naturalWidth = rect.width;
+                naturalHeight = rect.height;
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        if (!naturalWidth || !naturalHeight) {
+            preview.destroy();
+            return null;
+        }
+
+        const scale = Math.min(thumbWidth / naturalWidth, thumbHeight / naturalHeight);
+        preview.set_size(naturalWidth, naturalHeight);
+        preview.set_pivot_point(0.5, 0.5);
+        preview.set_scale(scale, scale);
+
+        return preview;
+    }
+
+    _activatePreviewWindow(win) {
+        try {
+            if (win.minimized)
+                win.unminimize();
+            Main.activateWindow(win);
+        } catch (e) {
+            // The window may have been closed since the picker was opened.
+        }
+        this._closeWindowPreview();
+    }
+
+    _updateWindowPreviewFocus() {
+        if (!this._windowPreviewRow)
+            return;
+
+        const focusWindow = global.display.get_focus_window();
+        for (const child of this._windowPreviewRow.get_children()) {
+            if (!child._window)
+                continue;
+
+            if (child._window === focusWindow)
+                child.add_style_class_name('wave-dock-window-preview-item-active');
+            else
+                child.remove_style_class_name('wave-dock-window-preview-item-active');
+        }
+    }
+
+    _syncWindowPreview() {
+        if (!this._windowPreview || !this._windowPreviewApp || !this._windowPreviewItem)
+            return;
+
+        const windows = getWindowsInOrder(this._windowPreviewApp, this._windowPreviewItem)
+            .filter(win => !this._windowPreviewClosing.has(win));
+        if (windows.length === 0) {
+            this._closeWindowPreview();
+            return;
+        }
+
+        const changed = windows.length !== this._windowPreviewWindows.length ||
+            windows.some((win, index) => win !== this._windowPreviewWindows[index]);
+
+        if (changed) {
+            this._buildWindowPreviewItems(windows);
+            this._positionWindowPreview();
+        } else {
+            this._updateWindowPreviewFocus();
+        }
+    }
+
+    _positionWindowPreview() {
+        if (!this._windowPreview || !this._windowPreviewItem)
+            return;
+
+        let [, popupWidth] = this._windowPreview.get_preferred_width(-1);
+        let [, popupHeight] = this._windowPreview.get_preferred_height(popupWidth);
+
+        if (!popupWidth || !popupHeight) {
+            popupWidth = this._windowPreview.width || 300;
+            popupHeight = this._windowPreview.height || 200;
+        }
+
+        const [itemX, itemY] = this._windowPreviewItem.get_transformed_position();
+        const [itemWidth, itemHeight] = this._windowPreviewItem.get_transformed_size();
+        const monitor = Main.layoutManager.findMonitorForActor(this._windowPreviewItem) ||
+            Main.layoutManager.primaryMonitor;
+
+        let x = Math.round(itemX + itemWidth / 2 - popupWidth / 2);
+        let y = Math.round(itemY - popupHeight - 12);
+
+        if (monitor) {
+            const minX = monitor.x + PREVIEW_POPUP_MARGIN;
+            const maxX = Math.max(
+                minX,
+                monitor.x + monitor.width - popupWidth - PREVIEW_POPUP_MARGIN
+            );
+            x = Math.max(minX, Math.min(x, maxX));
+
+            // If there is no room above the dock, open below it.
+            if (y < monitor.y + PREVIEW_POPUP_MARGIN)
+                y = Math.round(itemY + itemHeight + 12);
+        }
+
+        this._windowPreview.set_position(x, y);
+    }
+
+    _onWindowPreviewCapturedEvent(event) {
+        const type = event.type();
+
+        if (type === Clutter.EventType.KEY_PRESS) {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._closeWindowPreview();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        if (type !== Clutter.EventType.BUTTON_PRESS)
+            return Clutter.EVENT_PROPAGATE;
+
+        const source = event.get_source();
+        if (!source)
+            return Clutter.EVENT_PROPAGATE;
+
+        // Clicks inside the popover are handled by the preview buttons.
+        if (this._windowPreview && this._windowPreview.contains(source))
+            return Clutter.EVENT_PROPAGATE;
+
+        // Let the owning dock icon toggle the popover closed by itself.
+        if (this._windowPreviewItem &&
+            (source === this._windowPreviewItem || this._windowPreviewItem.contains(source))) {
+            return Clutter.EVENT_PROPAGATE;
+        }
+
+        this._closeWindowPreview();
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    _closeWindowPreview() {
+        if (this._windowPreviewStageId) {
+            global.stage.disconnect(this._windowPreviewStageId);
+            this._windowPreviewStageId = 0;
+        }
+
+        if (this._windowPreviewAppChangedId && this._windowPreviewApp) {
+            try {
+                this._windowPreviewApp.disconnect(this._windowPreviewAppChangedId);
+            } catch (e) {
+                // ignore
+            }
+        }
+        this._windowPreviewAppChangedId = 0;
+
+        if (this._windowPreview) {
+            try {
+                this._windowPreview.destroy();
+            } catch (e) {
+                // Already destroyed
+            }
+        }
+
+        this._windowPreview = null;
+        this._windowPreviewRow = null;
+        this._windowPreviewItem = null;
+        this._windowPreviewApp = null;
+        this._windowPreviewWindows = [];
+
+        // Resume the auto-hide logic, as the pointer is likely away from the
+        // dock once the popover is dismissed.
+        if (this._dockTracker) {
+            if (!this._isMouseInDockArea())
+                this._startHideDebounce();
+        } else {
+            this._scheduleCheck();
+        }
+    }
+
+    _truncateTitle(title, maxLength) {
+        const text = String(title || '').replace(/\s+/g, ' ').trim();
+        if (text.length <= maxLength)
+            return text;
+        return `${text.slice(0, Math.max(1, maxLength - 1))}…`;
+    }
+
+    _showWindowListMenu(item, app) {
+        this._closeWindowPreview();
+
+        if (this._contextMenu) {
+            this._contextMenu.close();
+            this._contextMenu.destroy();
+            this._contextMenu = null;
+        }
+
+        const windows = getWindowsInOrder(app, item)
+            .filter(win => !this._windowPreviewClosing.has(win));
         if (windows.length === 0)
             return;
 
@@ -2064,6 +2618,8 @@ export default class MacWaveDockExtension extends Extension {
     }
 
     disable() {
+        this._closeWindowPreview();
+
         if (this.enableUnredirect != null) {
             global.compositor.enable_unredirect = this.enableUnredirect;
             this.enableUnredirect = null;

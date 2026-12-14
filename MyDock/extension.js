@@ -29,6 +29,74 @@ const PREVIEW_THUMB_MIN_WIDTH = 92;
 const PREVIEW_ITEM_GAP = 8;
 const PREVIEW_POPUP_MARGIN = 10;
 
+function getSystemUserAvatarPath() {
+    const candidates = [];
+    try {
+        const home = GLib.get_home_dir();
+        candidates.push(GLib.build_filenamev([home, '.face']));
+        candidates.push(GLib.build_filenamev([home, '.face.icon']));
+    } catch (e) {
+        // ignore
+    }
+    try {
+        candidates.push(GLib.build_filenamev([
+            '/var/lib/AccountsService/icons',
+            GLib.get_user_name(),
+        ]));
+    } catch (e) {
+        // ignore
+    }
+
+    for (const filePath of candidates) {
+        try {
+            if (GLib.file_test(filePath, GLib.FileTest.EXISTS))
+                return filePath;
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    // Ask AccountsService for the configured IconFile path
+    try {
+        const bus = Gio.DBus.system;
+        const userReply = bus.call_sync(
+            'org.freedesktop.Accounts',
+            '/org/freedesktop/Accounts',
+            'org.freedesktop.Accounts',
+            'FindUserByName',
+            new GLib.Variant('(s)', [GLib.get_user_name()]),
+            new GLib.VariantType('(o)'),
+            Gio.DBusCallFlags.NONE,
+            500,
+            null
+        );
+        const [userPath] = userReply.deepUnpack();
+        const propReply = bus.call_sync(
+            'org.freedesktop.Accounts',
+            userPath,
+            'org.freedesktop.DBus.Properties',
+            'Get',
+            new GLib.Variant('(ss)', ['org.freedesktop.Accounts.User', 'IconFile']),
+            new GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NONE,
+            500,
+            null
+        );
+        const [rawValue] = propReply.deepUnpack();
+        let iconPath = rawValue;
+        if (rawValue && typeof rawValue.unpack === 'function')
+            iconPath = rawValue.unpack();
+        if (typeof iconPath === 'string' && iconPath &&
+            GLib.file_test(iconPath, GLib.FileTest.EXISTS)) {
+            return iconPath;
+        }
+    } catch (e) {
+        // AccountsService not available
+    }
+
+    return null;
+}
+
 function getAppIcon(app, size = 40) {
     if (app && typeof app.create_icon_texture === 'function') {
         try {
@@ -1274,6 +1342,11 @@ export default class MacWaveDockExtension extends Extension {
         const appSystem = Shell.AppSystem.get_default();
         const isLightMode = this._isLightMode();
 
+        // 0. User Avatar (left of the Applications launcher)
+        const userAvatarItem = this._createUserAvatarItem(baseIconSize);
+        this._dockBox.add_child(userAvatarItem);
+        this._items.push(userAvatarItem);
+
         // 1. Applications Drawer / Grid launcher (if enabled, placed at start)
         if (this._settings.get_boolean('show-apps-drawer')) {
             const drawerItem = this._createAppDrawerItem(baseIconSize);
@@ -1391,6 +1464,88 @@ export default class MacWaveDockExtension extends Extension {
                 Main.overview.dash.showAppsButton.checked = true;
             }
         }
+    }
+
+    _createUserAvatarItem(size) {
+        const item = new St.Button({
+            style_class: 'wave-dock-item',
+            reactive: true,
+            can_focus: true,
+            track_hover: true,
+            clip_to_allocation: false,
+        });
+
+        item._isUserAvatar = true;
+        item._tooltipText = _('Cuenta de usuario');
+        item.set_pivot_point(0.5, 1.0);
+
+        const itemBox = new St.BoxLayout({
+            style_class: 'wave-dock-item-box',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.END,
+            clip_to_allocation: false,
+        });
+
+        const avatarSize = Math.max(18, size - 4);
+        const avatarPath = getSystemUserAvatarPath();
+        let avatarActor = null;
+
+        if (avatarPath) {
+            try {
+                const uri = Gio.File.new_for_path(avatarPath).get_uri();
+                avatarActor = new St.Widget({
+                    style_class: 'wave-dock-user-avatar',
+                    x_align: Clutter.ActorAlign.CENTER,
+                    style: `width: ${avatarSize}px; height: ${avatarSize}px; background-image: url("${uri}");`,
+                });
+            } catch (e) {
+                avatarActor = null;
+            }
+        }
+
+        if (!avatarActor) {
+            const avatarBin = new St.Bin({
+                style_class: 'wave-dock-user-avatar wave-dock-user-avatar-fallback',
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: `width: ${avatarSize}px; height: ${avatarSize}px;`,
+            });
+            const fallbackIcon = new St.Icon({
+                icon_name: 'avatar-default-symbolic',
+                icon_size: Math.round(avatarSize * 0.55),
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            avatarBin.set_child(fallbackIcon);
+            avatarActor = avatarBin;
+        }
+
+        itemBox.add_child(avatarActor);
+
+        const dummyDot = new St.Widget({
+            style_class: 'wave-dock-dot-inactive',
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        itemBox.add_child(dummyDot);
+
+        item.set_child(itemBox);
+
+        item.connect('clicked', () => {
+            if (Main.overview.visible)
+                Main.overview.hide();
+            GLib.spawn_command_line_async('gnome-control-center');
+        });
+
+        item.connect('button-press-event', (actor, event) => {
+            if (event.get_button() === 3) {
+                this._showDockSettingsMenu(item);
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        return item;
     }
 
     _createAppDrawerItem(size) {

@@ -127,19 +127,6 @@
     padding-left: 2px;
 }
 
-.wave-topbar-workspaces {
-    spacing: 3px;
-    padding: 0 6px;
-    margin-right: 2px;
-}
-
-.wave-topbar-workspace-label {
-    font-size: 11px;
-    font-weight: 700;
-    color: inherit;
-    text-shadow: none !important;
-}
-
 .wave-topbar-clock-btn {
     padding: 0 8px;
     margin-left: 4px;
@@ -169,14 +156,6 @@
     min-width: 23px;
     min-height: 11px;
     margin-right: 3px;
-}
-
-.wave-topbar-battery-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: inherit;
-    margin-left: 2px;
-    text-shadow: none !important;
 }
 
 .wave-topbar-icon {
@@ -302,8 +281,7 @@
 .wave-topbar.theme-light .wave-topbar-label,
 .wave-topbar-content.theme-light .wave-topbar-label,
 .wave-topbar.theme-light .wave-topbar-app-name,
-.wave-topbar.theme-light .wave-topbar-clock-btn,
-.wave-topbar.theme-light .wave-topbar-battery-label {
+.wave-topbar.theme-light .wave-topbar-clock-btn {
     color: #161618 !important;
 }
 
@@ -331,8 +309,7 @@
 .wave-topbar.theme-dark .wave-topbar-label,
 .wave-topbar-content.theme-dark .wave-topbar-label,
 .wave-topbar.theme-dark .wave-topbar-app-name,
-.wave-topbar.theme-dark .wave-topbar-clock-btn,
-.wave-topbar.theme-dark .wave-topbar-battery-label {
+.wave-topbar.theme-dark .wave-topbar-clock-btn {
     color: #ffffff !important;
 }
 
@@ -1133,6 +1110,52 @@
     border-radius: 6px;
     padding: 0 4px;
     margin-left: 2px;
+}
+
+/* --- TOP BAR TRAY (INLINE HOVER EXPANSION) --- */
+.wave-topbar-tray {
+    spacing: 2px;
+    padding: 0 1px;
+}
+
+.wave-topbar-tray-arrow {
+    padding: 0 3px;
+}
+
+.wave-topbar-tray-icons {
+    spacing: 1px;
+}
+
+.wave-topbar-tray-icon-btn {
+    padding: 0 2px;
+    margin: 0;
+    border-radius: 5px !important;
+}
+
+.wave-topbar-tray-icon-btn:hover {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+.wave-topbar-tray-icon-btn:active {
+    background-color: rgba(255, 255, 255, 0.20) !important;
+}
+
+.wave-topbar.theme-light .wave-topbar-tray-icon-btn:hover {
+    background-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+.wave-topbar.theme-light .wave-topbar-tray-icon-btn:active {
+    background-color: rgba(0, 0, 0, 0.14) !important;
+}
+
+.wave-topbar.theme-dark .wave-topbar-caffeine-active,
+.wave-topbar-content.theme-dark .wave-topbar-caffeine-active {
+    color: #ffcf5c !important;
+}
+
+.wave-topbar.theme-light .wave-topbar-caffeine-active,
+.wave-topbar-content.theme-light .wave-topbar-caffeine-active {
+    color: #d97706 !important;
 }
 
 /* --- NOTIFICATIONS MENU & CARDS --- */

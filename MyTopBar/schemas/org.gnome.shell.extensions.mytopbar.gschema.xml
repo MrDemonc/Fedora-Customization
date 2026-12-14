@@ -74,7 +74,7 @@
     <key name="show-notifications" type="b">
       <default>true</default>
       <summary>Show Notification Center</summary>
-      <description>Show notification icon to view and manage recent notifications.</description>
+      <description>Show notifications inside the date and time menu.</description>
     </key>
     <key name="show-control-center" type="b">
       <default>true</default>

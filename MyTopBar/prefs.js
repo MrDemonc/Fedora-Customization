@@ -225,7 +225,7 @@ export default class MyTopBarPreferences extends ExtensionPreferences {
         // Centro de Notificaciones
         const notificationsRow = new Adw.SwitchRow({
             title: _('Centro de Notificaciones'),
-            subtitle: _('Muestra el icono de notificaciones en el TopBar con acceso al historial.'),
+            subtitle: _('Muestra el centro de notificaciones al hacer clic en la fecha y hora.'),
         });
         settings.bind('show-notifications', notificationsRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         elementsGroup.add(notificationsRow);

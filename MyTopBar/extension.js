@@ -39,6 +39,28 @@ import { getMixerControl } from 'resource:///org/gnome/shell/ui/status/volume.js
 import { Slider } from 'resource:///org/gnome/shell/ui/slider.js';
 import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 
+const SNI_WATCHER_XML = `
+<node>
+  <interface name="org.kde.StatusNotifierWatcher">
+    <method name="RegisterStatusNotifierItem">
+      <arg type="s" direction="in" name="service"/>
+    </method>
+    <method name="RegisterStatusNotifierHost">
+      <arg type="s" direction="in" name="service"/>
+    </method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+    <signal name="StatusNotifierItemRegistered">
+      <arg type="s" name="service"/>
+    </signal>
+    <signal name="StatusNotifierItemUnregistered">
+      <arg type="s" name="service"/>
+    </signal>
+    <signal name="StatusNotifierHostRegistered"/>
+  </interface>
+</node>`;
+
 export default class WaveTopBarExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
@@ -66,14 +88,11 @@ export default class WaveTopBarExtension extends Extension {
         this._appMenu = null;
         this._batteryMenu = null;
         this._volumeMenu = null;
-        this._notificationsMenu = null;
         this._notificationsListBox = null;
         this._clockMenu = null;
         this._menuManager = new PopupMenu.PopupMenuManager(this);
 
         // Notifications state & banner placement
-        this._notificationsBtn = null;
-        this._notificationsIcon = null;
         this._notificationsBadge = null;
         this._trackedSources = null;
         this._notifSignals = [];
@@ -81,6 +100,25 @@ export default class WaveTopBarExtension extends Extension {
         this._origUpdateShowingNotification = null;
         this._origBannerBinXAlign = null;
         this._origBannerBinMarginRight = null;
+
+        // Tray (Caffeine + background apps + StatusNotifierItem host)
+        this._trayMenu = null;
+        this._trayArea = null;
+        this._trayBtn = null;
+        this._trayIcon = null;
+        this._trayExpandedBox = null;
+        this._trayCaffeineBtn = null;
+        this._trayCaffeineIcon = null;
+        this._trayExpanded = false;
+        this._trayTracker = null;
+        this._trayCollapseTimerId = 0;
+        this._caffeineCookie = null;
+        this._caffeineActive = false;
+        this._sniWatcherNameId = 0;
+        this._sniWatcherObjectId = 0;
+        this._sniConnection = null;
+        this._sniNameOwnerSignalId = 0;
+        this._sniItems = new Map();
 
         // Audio mixer control state
         this._audioControl = null;
@@ -93,10 +131,7 @@ export default class WaveTopBarExtension extends Extension {
         this._isDraggingInputSlider = false;
         this._syncingVolumeUI = false;
 
-        // Workspace indicator and Super+Space overview keybinding
-        this._workspaceBox = null;
-        this._workspaceIcon = null;
-        this._workspaceLabel = null;
+        // Super+Space overview keybinding
         this._workspaceOverviewKeybinding = 'workspace-overview';
 
         // MPRIS Media control state
@@ -201,6 +236,9 @@ export default class WaveTopBarExtension extends Extension {
         // Setup hardware monitors (Pure DBus + NM + BT)
         this._setupHardwareMonitors();
 
+        // Setup tray (Caffeine + background apps)
+        this._setupTray();
+
         // Window focus, app tracker and workspace listeners
         global.display.connectObject(
             'notify::focus-window', () => {
@@ -209,7 +247,6 @@ export default class WaveTopBarExtension extends Extension {
             },
             'in-fullscreen-changed', () => this._scheduleCheck(),
             'window-created', () => {
-                this._updateWorkspaceIndicator();
                 this._scheduleCheck();
             },
             'restacked', () => this._scheduleCheck(),
@@ -228,7 +265,6 @@ export default class WaveTopBarExtension extends Extension {
             },
             'destroy', () => {
                 this._updateActiveApp();
-                this._updateWorkspaceIndicator();
                 this._scheduleCheck();
             },
             'map', () => {
@@ -251,11 +287,8 @@ export default class WaveTopBarExtension extends Extension {
         global.workspace_manager.connectObject(
             'active-workspace-changed', () => {
                 this._updateActiveApp();
-                this._updateWorkspaceIndicator();
                 this._scheduleCheck();
             },
-            'workspace-added', () => this._updateWorkspaceIndicator(),
-            'workspace-removed', () => this._updateWorkspaceIndicator(),
             this
         );
 
@@ -518,7 +551,7 @@ export default class WaveTopBarExtension extends Extension {
         });
 
         const fedoraSvg = Gio.File.new_for_path(
-            GLib.build_filenamev([this.path, 'assets', 'fedora-logo.svg'])
+            GLib.build_filenamev([this.path, 'assets', 'fedora-logo-white.svg'])
         );
         this._logoIcon = new St.Icon({
             gicon: new Gio.FileIcon({ file: fedoraSvg }),
@@ -531,28 +564,6 @@ export default class WaveTopBarExtension extends Extension {
         this._logoBtn.connect('clicked', () => this._showSystemMenu());
         this._logoBtn.connect('button-press-event', handleRightClick);
         this._leftBox.add_child(this._logoBtn);
-
-        // Workspace indicator (icon + number of workspaces in use).
-        // It is appended after the active application button below.
-        this._workspaceBox = new St.BoxLayout({
-            style_class: 'wave-topbar-workspaces',
-            y_align: Clutter.ActorAlign.CENTER,
-            x_align: Clutter.ActorAlign.START,
-        });
-        this._workspaceIcon = new St.Icon({
-            icon_name: 'view-paged-symbolic',
-            fallback_icon_name: 'view-grid-symbolic',
-            icon_size: 12,
-            style_class: 'wave-topbar-icon wave-topbar-small-icon',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._workspaceLabel = new St.Label({
-            text: '1',
-            style_class: 'wave-topbar-workspace-label',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._workspaceBox.add_child(this._workspaceIcon);
-        this._workspaceBox.add_child(this._workspaceLabel);
 
         // 2. Active Application Button (Name ONLY, no icon)
         this._activeAppBtn = new St.Button({
@@ -572,7 +583,6 @@ export default class WaveTopBarExtension extends Extension {
         this._activeAppBtn.connect('clicked', () => this._showActiveAppMenu());
         this._activeAppBtn.connect('button-press-event', handleRightClick);
         this._leftBox.add_child(this._activeAppBtn);
-        this._leftBox.add_child(this._workspaceBox);
         this._leftBox.add_child(this._mediaBox);
 
         // --- RIGHT SECTION ITEMS ---
@@ -698,49 +708,58 @@ export default class WaveTopBarExtension extends Extension {
             this._paintBattery(this._batteryDrawing);
         });
 
-        this._batteryLabel = new St.Label({
-            text: '100%',
-            style_class: 'wave-topbar-battery-label',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
         this._batteryBox.add_child(this._batteryDrawing);
-        this._batteryBox.add_child(this._batteryLabel);
         this._batteryBtn.set_child(this._batteryBox);
         this._batteryBtn.connect('clicked', () => this._showBatteryMenu());
         this._batteryBtn.connect('button-press-event', handleRightClick);
         this._rightBox.add_child(this._batteryBtn);
 
-        // 6.5. Notifications Button (Symbolic Bell with Unread Badge)
-        this._notificationsBtn = new St.Button({
-            style_class: 'wave-topbar-btn wave-topbar-pill-btn',
+        // 6.5. Tray: chevron that expands inline on hover
+        this._trayArea = new St.BoxLayout({
+            style_class: 'wave-topbar-tray',
+            reactive: true,
+            track_hover: true,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.FILL,
+            style: 'spacing: 2px;',
+        });
+
+        this._trayExpandedBox = new St.BoxLayout({
+            style_class: 'wave-topbar-tray-icons',
+            reactive: false,
+            visible: false,
+            clip_to_allocation: true,
+            opacity: 0,
+            width: 0,
+            y_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 1px;',
+        });
+
+        this._trayBtn = new St.Button({
+            style_class: 'wave-topbar-btn wave-topbar-pill-btn wave-topbar-tray-arrow',
             can_focus: false,
             track_hover: false,
             y_expand: true,
             y_align: Clutter.ActorAlign.FILL,
         });
-        const notifBox = new St.BoxLayout({
+        this._trayIcon = new St.Icon({
+            gicon: new Gio.FileIcon({
+                file: Gio.File.new_for_path(
+                    GLib.build_filenamev([this.path, 'assets', 'tray-chevron-symbolic.svg'])
+                ),
+            }),
+            fallback_icon_name: 'pan-end-symbolic',
+            icon_size: 10,
+            style_class: 'wave-topbar-icon wave-topbar-small-icon',
             y_align: Clutter.ActorAlign.CENTER,
-            style: 'spacing: 2px;',
         });
-        this._notificationsIcon = new St.Icon({
-            icon_name: 'preferences-system-notifications-symbolic',
-            fallback_icon_name: 'notification-symbolic',
-            icon_size: 13,
-            style_class: 'wave-topbar-icon',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._notificationsBadge = new St.Label({
-            text: '',
-            style_class: 'wave-topbar-badge',
-            y_align: Clutter.ActorAlign.CENTER,
-            visible: false,
-        });
-        notifBox.add_child(this._notificationsIcon);
-        notifBox.add_child(this._notificationsBadge);
-        this._notificationsBtn.set_child(notifBox);
-        this._notificationsBtn.connect('clicked', () => this._toggleNotificationsMenu());
-        this._notificationsBtn.connect('button-press-event', handleRightClick);
-        this._rightBox.add_child(this._notificationsBtn);
+        this._trayBtn.set_child(this._trayIcon);
+        this._trayBtn.connect('button-press-event', handleRightClick);
+
+        this._trayArea.add_child(this._trayBtn);
+        this._trayArea.add_child(this._trayExpandedBox);
+        this._rightBox.add_child(this._trayArea);
 
         // 7. Control Center Button (THE ONLY ICON THAT OPENS GNOME QUICK SETTINGS)
         this._controlCenterBtn = new St.Button({
@@ -766,6 +785,7 @@ export default class WaveTopBarExtension extends Extension {
         this._rightBox.add_child(this._controlCenterBtn);
 
         // 8. Clock & Date Button (Far Right Corner)
+        // Like macOS, clicking the date/time opens the Notification Center.
         this._clockBtn = new St.Button({
             style_class: 'wave-topbar-btn wave-topbar-clock-btn',
             can_focus: false,
@@ -773,16 +793,27 @@ export default class WaveTopBarExtension extends Extension {
             y_expand: true,
             y_align: Clutter.ActorAlign.FILL,
         });
+        const clockBox = new St.BoxLayout({
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'spacing: 3px;',
+        });
         this._clockLabel = new St.Label({
             text: '--:--',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._clockBtn.set_child(this._clockLabel);
+        this._notificationsBadge = new St.Label({
+            text: '',
+            style_class: 'wave-topbar-badge',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        clockBox.add_child(this._clockLabel);
+        clockBox.add_child(this._notificationsBadge);
+        this._clockBtn.set_child(clockBox);
         this._clockBtn.connect('clicked', () => this._showClockMenu());
         this._clockBtn.connect('button-press-event', handleRightClick);
         this._rightBox.add_child(this._clockBtn);
 
-        this._updateWorkspaceIndicator();
     }
 
     _setupHardwareMonitors() {
@@ -2787,7 +2818,7 @@ export default class WaveTopBarExtension extends Extension {
     }
 
     _updateBatteryFromDBus() {
-        if (!this._upowerProxy || !this._batteryDrawing || !this._batteryLabel)
+        if (!this._upowerProxy || !this._batteryDrawing)
             return;
 
         try {
@@ -2796,7 +2827,6 @@ export default class WaveTopBarExtension extends Extension {
 
             if (pctVar) {
                 this._batteryPercentage = Math.round(pctVar.unpack());
-                this._batteryLabel.text = `${this._batteryPercentage}%`;
             }
 
             const state = stateVar ? stateVar.unpack() : 0;
@@ -2901,6 +2931,980 @@ export default class WaveTopBarExtension extends Extension {
             );
         } catch (e) {
             console.warn('[WaveTopBar] Could not set power profile:', e);
+        }
+    }
+
+    // --- TRAY: CAFFEINE + BACKGROUND APPS + STATUSNOTIFIER HOST ---
+
+    _setupTray() {
+        Shell.AppSystem.get_default().connectObject(
+            'app-state-changed', () => this._onTrayStateChanged(),
+            this
+        );
+        global.display.connectObject(
+            'window-created', () => this._onTrayStateChanged(),
+            'notify::focus-window', () => this._onTrayStateChanged(),
+            this
+        );
+        global.window_manager.connectObject(
+            'minimize', () => this._onTrayStateChanged(),
+            'unminimize', () => this._onTrayStateChanged(),
+            'destroy', () => this._onTrayStateChanged(),
+            'map', () => this._onTrayStateChanged(),
+            this
+        );
+        global.workspace_manager.connectObject(
+            'active-workspace-changed', () => this._onTrayStateChanged(),
+            this
+        );
+
+        this._setupSniWatcher();
+        this._rebuildTrayIcons();
+        this._trayTracker = new PointerTracker(50, (x, y) => this._updateTrayHoverState(x, y));
+    }
+
+    _onTrayStateChanged() {
+        this._updateTrayIndicators();
+    }
+
+    _getBackgroundApps() {
+        const result = [];
+        try {
+            const appSystem = Shell.AppSystem.get_default();
+            const running = appSystem.get_running();
+            const activeWorkspace = global.workspace_manager.get_active_workspace();
+            const seen = new Set();
+
+            for (const app of running) {
+                if (!app || seen.has(app))
+                    continue;
+                seen.add(app);
+
+                const appId = typeof app.get_id === 'function' ? app.get_id() : '';
+                if (!appId || appId === 'gnome-shell.desktop')
+                    continue;
+
+                const appInfo = app.app_info ||
+                    (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
+                if (appInfo && typeof appInfo.should_show === 'function' && !appInfo.should_show())
+                    continue;
+
+                let wins = [];
+                try {
+                    wins = (typeof app.get_windows === 'function' ? app.get_windows() : [])
+                        .filter(w => w && !w.is_skip_taskbar());
+                } catch (e) {
+                    wins = [];
+                }
+
+                if (wins.length === 0) {
+                    // Running without windows (background / tray app)
+                    result.push({ app, windows: [] });
+                    continue;
+                }
+
+                const hasForegroundWindow = wins.some(w => {
+                    try {
+                        if (w.minimized || w.is_hidden?.())
+                            return false;
+                        if (activeWorkspace && w.get_workspace && w.get_workspace() !== activeWorkspace)
+                            return false;
+                        return true;
+                    } catch (e) {
+                        return false;
+                    }
+                });
+
+                if (!hasForegroundWindow)
+                    result.push({ app, windows: wins });
+            }
+        } catch (e) {
+            console.warn('[WaveTopBar] Error reading background apps:', e);
+        }
+
+        result.sort((a, b) => (a.app.get_name() || '').localeCompare(b.app.get_name() || ''));
+        return result;
+    }
+
+    _setCaffeine(active) {
+        if (active === this._caffeineActive)
+            return true;
+
+        if (active) {
+            try {
+                const reply = Gio.DBus.session.call_sync(
+                    'org.gnome.SessionManager',
+                    '/org/gnome/SessionManager',
+                    'org.gnome.SessionManager',
+                    'Inhibit',
+                    new GLib.Variant('(susu)', [
+                        'MyTopBar@demonc',
+                        0,
+                        _('Caffeine: evitar que el equipo se suspenda o entre en reposo'),
+                        12,
+                    ]),
+                    null,
+                    Gio.DBusCallFlags.NONE,
+                    -1,
+                    null
+                );
+                const [cookie] = reply.deepUnpack();
+                this._caffeineCookie = cookie;
+                this._caffeineActive = true;
+            } catch (e) {
+                console.warn('[WaveTopBar] Could not enable Caffeine:', e);
+                this._caffeineActive = false;
+                this._caffeineCookie = null;
+            }
+        } else {
+            if (this._caffeineCookie !== null) {
+                try {
+                    Gio.DBus.session.call_sync(
+                        'org.gnome.SessionManager',
+                        '/org/gnome/SessionManager',
+                        'org.gnome.SessionManager',
+                        'Uninhibit',
+                        new GLib.Variant('(u)', [this._caffeineCookie]),
+                        null,
+                        Gio.DBusCallFlags.NONE,
+                        -1,
+                        null
+                    );
+                } catch (e) {
+                    console.warn('[WaveTopBar] Could not disable Caffeine:', e);
+                }
+                this._caffeineCookie = null;
+            }
+            this._caffeineActive = false;
+        }
+
+        this._updateTrayCaffeineButton();
+        return active === this._caffeineActive;
+    }
+
+    _updateTrayCaffeineButton() {
+        if (!this._trayCaffeineIcon)
+            return;
+        this._trayCaffeineIcon.icon_name = this._caffeineActive
+            ? 'my-caffeine-on-symbolic'
+            : 'my-caffeine-off-symbolic';
+        this._trayCaffeineIcon.fallback_icon_name = this._caffeineActive
+            ? 'weather-clear-symbolic'
+            : 'weather-clear-night-symbolic';
+        this._trayCaffeineIcon.style_class = 'wave-topbar-icon wave-topbar-small-icon' +
+            (this._caffeineActive ? ' wave-topbar-caffeine-active' : '');
+    }
+
+    _setupSniWatcher() {
+        try {
+            const connection = Gio.DBus.session;
+            this._sniConnection = connection;
+
+            const nodeInfo = Gio.DBusNodeInfo.new_for_xml(SNI_WATCHER_XML);
+            const ifaceInfo = nodeInfo.lookup_interface('org.kde.StatusNotifierWatcher');
+
+            this._sniWatcherObjectId = connection.register_object(
+                '/StatusNotifierWatcher',
+                ifaceInfo,
+                (conn, sender, objectPath, interfaceName, methodName, parameters, invocation) => {
+                    if (methodName === 'RegisterStatusNotifierItem') {
+                        const [arg] = parameters.deepUnpack();
+                        this._registerSniItem(conn, sender, arg);
+                        invocation.return_value(null);
+                    } else if (methodName === 'RegisterStatusNotifierHost') {
+                        invocation.return_value(null);
+                    } else {
+                        invocation.return_value(null);
+                    }
+                },
+                (conn, sender, objectPath, interfaceName, propertyName) => {
+                    if (propertyName === 'RegisteredStatusNotifierItems') {
+                        return new GLib.Variant('as', Array.from(this._sniItems.keys()));
+                    }
+                    if (propertyName === 'IsStatusNotifierHostRegistered')
+                        return new GLib.Variant('b', true);
+                    if (propertyName === 'ProtocolVersion')
+                        return new GLib.Variant('i', 0);
+                    return null;
+                },
+                null
+            );
+
+            this._sniNameOwnerSignalId = connection.signal_subscribe(
+                'org.freedesktop.DBus',
+                'org.freedesktop.DBus',
+                'NameOwnerChanged',
+                '/org/freedesktop/DBus',
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (conn, sender, objectPath, interfaceName, signalName, params) => {
+                    try {
+                        const [name, , newOwner] = params.deepUnpack();
+                        if (newOwner !== '')
+                            return;
+                        for (const [key, record] of [...this._sniItems.entries()]) {
+                            if (record.service === name)
+                                this._removeSniItem(key, true);
+                        }
+                    } catch (e) {
+                        // ignore
+                    }
+                }
+            );
+
+            this._sniWatcherNameId = Gio.bus_own_name_on_connection(
+                connection,
+                'org.kde.StatusNotifierWatcher',
+                Gio.BusNameOwnerFlags.NONE,
+                null,
+                null
+            );
+        } catch (e) {
+            console.warn('[WaveTopBar] Could not start StatusNotifierWatcher:', e);
+        }
+    }
+
+    _teardownSniWatcher() {
+        if (this._sniConnection) {
+            try {
+                if (this._sniNameOwnerSignalId)
+                    this._sniConnection.signal_unsubscribe(this._sniNameOwnerSignalId);
+            } catch (e) {
+                // ignore
+            }
+            try {
+                if (this._sniWatcherObjectId)
+                    this._sniConnection.unregister_object(this._sniWatcherObjectId);
+            } catch (e) {
+                // ignore
+            }
+        }
+        if (this._sniWatcherNameId) {
+            try {
+                Gio.bus_unown_name(this._sniWatcherNameId);
+            } catch (e) {
+                // ignore
+            }
+        }
+        this._sniWatcherNameId = 0;
+        this._sniWatcherObjectId = 0;
+        this._sniNameOwnerSignalId = 0;
+        this._sniConnection = null;
+        if (this._sniItems) {
+            for (const record of this._sniItems.values()) {
+                if (record.proxy && record.signalIds) {
+                    for (const id of record.signalIds) {
+                        try { record.proxy.disconnect(id); } catch (e) {}
+                    }
+                }
+            }
+            this._sniItems.clear();
+        }
+    }
+
+    _registerSniItem(connection, sender, arg) {
+        if (typeof arg !== 'string' || !arg)
+            return;
+
+        let service = arg;
+        let path = '/StatusNotifierItem';
+        if (arg.startsWith('/')) {
+            service = sender;
+            path = arg;
+        } else if (arg.includes('/')) {
+            const slash = arg.indexOf('/');
+            service = arg.slice(0, slash);
+            path = arg.slice(slash);
+        }
+
+        const key = `${service}${path}`;
+        if (this._sniItems.has(key))
+            return;
+
+        const record = {
+            key,
+            service,
+            path,
+            proxy: null,
+            signalIds: [],
+            ready: false,
+        };
+        this._sniItems.set(key, record);
+        this._emitSniRegistered(key);
+
+        try {
+            const proxy = new Gio.DBusProxy({
+                g_connection: connection,
+                g_name: service,
+                g_object_path: path,
+                g_interface_name: 'org.kde.StatusNotifierItem',
+                g_flags: Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+            });
+            record.proxy = proxy;
+
+            proxy.init_async(GLib.PRIORITY_DEFAULT, null, (p, res) => {
+                try {
+                    p.init_finish(res);
+                } catch (e) {
+                    this._removeSniItem(key, true);
+                    return;
+                }
+                if (!this._sniItems || this._sniItems.get(key) !== record)
+                    return;
+
+                record.ready = true;
+                try {
+                    record.signalIds.push(p.connect('g-properties-changed', () => this._onTrayStateChanged()));
+                    record.signalIds.push(p.connect('g-signal', () => this._onTrayStateChanged()));
+                } catch (e) {
+                    // ignore
+                }
+                this._onTrayStateChanged();
+            });
+        } catch (e) {
+            this._removeSniItem(key, true);
+        }
+    }
+
+    _removeSniItem(key, emitSignal = true) {
+        const record = this._sniItems.get(key);
+        if (!record)
+            return;
+
+        this._sniItems.delete(key);
+        if (record.proxy && record.signalIds) {
+            for (const id of record.signalIds) {
+                try { record.proxy.disconnect(id); } catch (e) {}
+            }
+        }
+        if (emitSignal)
+            this._emitSniUnregistered(key);
+        this._onTrayStateChanged();
+    }
+
+    _emitSniRegistered(key) {
+        const connection = this._sniConnection;
+        if (!connection)
+            return;
+        try {
+            connection.emit_signal(
+                null,
+                '/StatusNotifierWatcher',
+                'org.kde.StatusNotifierWatcher',
+                'StatusNotifierItemRegistered',
+                new GLib.Variant('(s)', [key])
+            );
+            this._emitSniPropertyChanged();
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    _emitSniUnregistered(key) {
+        const connection = this._sniConnection;
+        if (!connection)
+            return;
+        try {
+            connection.emit_signal(
+                null,
+                '/StatusNotifierWatcher',
+                'org.kde.StatusNotifierWatcher',
+                'StatusNotifierItemUnregistered',
+                new GLib.Variant('(s)', [key])
+            );
+            this._emitSniPropertyChanged();
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    _emitSniPropertyChanged() {
+        const connection = this._sniConnection;
+        if (!connection)
+            return;
+        try {
+            connection.emit_signal(
+                null,
+                '/StatusNotifierWatcher',
+                'org.freedesktop.DBus.Properties',
+                'PropertiesChanged',
+                new GLib.Variant('(sa{sv}as)', [
+                    'org.kde.StatusNotifierWatcher',
+                    {
+                        RegisteredStatusNotifierItems:
+                            new GLib.Variant('as', Array.from(this._sniItems.keys())),
+                    },
+                    [],
+                ])
+            );
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    _sniGetString(proxy, propertyName) {
+        try {
+            const value = proxy.get_cached_property(propertyName);
+            if (!value)
+                return '';
+            const unpacked = value.unpack();
+            return typeof unpacked === 'string' ? unpacked : '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    _resolveSniApp(id, title) {
+        const appSystem = Shell.AppSystem.get_default();
+        const rawCandidates = [id, title]
+            .filter(Boolean)
+            .map(s => String(s).trim().toLowerCase());
+        const candidates = rawCandidates.filter(s => s.length >= 3);
+
+        for (const cand of rawCandidates) {
+            try {
+                const app = appSystem.lookup_app(cand) ||
+                    appSystem.lookup_app(`${cand}.desktop`);
+                if (app)
+                    return app;
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        let pool = [];
+        try {
+            pool = [...appSystem.get_running(), ...appSystem.get_installed()];
+        } catch (e) {
+            pool = [];
+        }
+
+        for (const app of pool) {
+            const name = (app.get_name?.() || '').toLowerCase();
+            const appId = (app.get_id?.() || '').toLowerCase();
+            const shortId = appId.replace(/\.desktop$/, '');
+            for (const cand of candidates) {
+                if (name && (name === cand || name.includes(cand) || cand.includes(name)))
+                    return app;
+                if (appId && (appId.includes(cand) || cand.includes(shortId)))
+                    return app;
+            }
+        }
+        return null;
+    }
+
+    _getSniInfo(record) {
+        if (!record || !record.ready || !record.proxy)
+            return null;
+
+        const proxy = record.proxy;
+        const title = this._sniGetString(proxy, 'Title') ||
+            this._sniGetString(proxy, 'Id') ||
+            record.service;
+        const id = this._sniGetString(proxy, 'Id');
+        const iconName = this._sniGetString(proxy, 'IconName');
+        const iconThemePath = this._sniGetString(proxy, 'IconThemePath');
+        const app = this._resolveSniApp(id, title);
+
+        return { title, id, iconName, iconThemePath, app };
+    }
+
+    _getTrayItems() {
+        const items = [];
+        const appIds = new Set();
+
+        for (const entry of this._getBackgroundApps()) {
+            const appId = entry.app.get_id?.() || entry.app.get_name?.() || '';
+            if (appId)
+                appIds.add(appId);
+            items.push({
+                type: 'app',
+                title: entry.app.get_name?.() || appId,
+                app: entry.app,
+                windows: entry.windows || [],
+            });
+        }
+
+        if (this._sniItems) {
+            for (const record of this._sniItems.values()) {
+                const info = this._getSniInfo(record);
+                if (!info || !info.title)
+                    continue;
+
+                let duplicate = false;
+                if (info.app) {
+                    const infoAppId = info.app.get_id?.();
+                    if (infoAppId && appIds.has(infoAppId))
+                        duplicate = true;
+                }
+                if (!duplicate) {
+                    const lowerTitle = info.title.toLowerCase();
+                    duplicate = items.some(it =>
+                        (it.title || '').toLowerCase() === lowerTitle);
+                }
+                if (duplicate)
+                    continue;
+
+                items.push({
+                    type: 'sni',
+                    title: info.title,
+                    record,
+                    info,
+                });
+            }
+        }
+
+        return items;
+    }
+
+    _createSniIconActor(info, size = 18) {
+        if (info.app && typeof info.app.create_icon_texture === 'function') {
+            try {
+                const texture = info.app.create_icon_texture(size);
+                if (texture)
+                    return texture;
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        if (info.iconName) {
+            if (info.iconThemePath) {
+                for (const ext of ['png', 'svg']) {
+                    try {
+                        const filePath = GLib.build_filenamev([
+                            info.iconThemePath,
+                            `${info.iconName}.${ext}`,
+                        ]);
+                        if (GLib.file_test(filePath, GLib.FileTest.EXISTS)) {
+                            return new St.Icon({
+                                gicon: new Gio.FileIcon({
+                                    file: Gio.File.new_for_path(filePath),
+                                }),
+                                icon_size: size,
+                            });
+                        }
+                    } catch (e) {
+                        // ignore
+                    }
+                }
+            }
+            return new St.Icon({
+                icon_name: info.iconName,
+                fallback_icon_name: 'application-x-executable-symbolic',
+                icon_size: size,
+            });
+        }
+
+        if (info.app) {
+            try {
+                const gicon = info.app.get_icon?.();
+                if (gicon)
+                    return new St.Icon({ gicon, icon_size: size });
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        return new St.Icon({
+            icon_name: 'application-x-executable-symbolic',
+            icon_size: size,
+        });
+    }
+
+    _updateTrayIndicators() {
+        this._rebuildTrayIcons();
+    }
+
+    _createCaffeineTrayButton() {
+        const btn = new St.Button({
+            style_class: 'wave-topbar-btn wave-topbar-pill-btn wave-topbar-tray-icon-btn',
+            can_focus: false,
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const icon = new St.Icon({
+            icon_name: this._caffeineActive ? 'my-caffeine-on-symbolic' : 'my-caffeine-off-symbolic',
+            fallback_icon_name: this._caffeineActive ? 'weather-clear-symbolic' : 'weather-clear-night-symbolic',
+            icon_size: 12,
+            style_class: 'wave-topbar-icon wave-topbar-small-icon' +
+                (this._caffeineActive ? ' wave-topbar-caffeine-active' : ''),
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        btn.set_child(icon);
+        btn.accessible_name = _('Caffeine');
+        btn.connect('clicked', () => {
+            this._setCaffeine(!this._caffeineActive);
+        });
+        this._trayCaffeineIcon = icon;
+        return btn;
+    }
+
+    _createTrayAppButton(entry) {
+        const btn = new St.Button({
+            style_class: 'wave-topbar-btn wave-topbar-pill-btn wave-topbar-tray-icon-btn',
+            can_focus: false,
+            track_hover: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        let iconActor;
+        if (entry.type === 'sni') {
+            iconActor = this._createSniIconActor(entry.info, 12);
+        } else {
+            try {
+                iconActor = entry.app.create_icon_texture(12);
+            } catch (e) {
+                iconActor = null;
+            }
+            if (!iconActor) {
+                iconActor = new St.Icon({
+                    icon_name: 'application-x-executable-symbolic',
+                    icon_size: 12,
+                });
+            }
+        }
+        try {
+            iconActor.y_align = Clutter.ActorAlign.CENTER;
+        } catch (e) {
+            // ignore
+        }
+        btn.set_child(iconActor);
+        btn.accessible_name = entry.title;
+        btn.connect('clicked', () => {
+            this._showTrayAppMenu(entry, btn);
+        });
+        return btn;
+    }
+
+    _rebuildTrayIcons() {
+        if (!this._trayExpandedBox)
+            return;
+
+        const wasExpanded = this._trayExpanded;
+        this._trayExpandedBox.destroy_all_children();
+
+        this._trayCaffeineBtn = this._createCaffeineTrayButton();
+        this._trayExpandedBox.add_child(this._trayCaffeineBtn);
+
+        for (const entry of this._getTrayItems())
+            this._trayExpandedBox.add_child(this._createTrayAppButton(entry));
+
+        if (wasExpanded) {
+            const targetWidth = this._computeTrayExpandedWidth();
+            this._trayExpandedBox.remove_all_transitions();
+            this._trayExpandedBox.visible = true;
+            this._trayExpandedBox.opacity = 255;
+            this._trayExpandedBox.width = targetWidth;
+        } else {
+            this._trayExpandedBox.visible = false;
+            this._trayExpandedBox.opacity = 0;
+            this._trayExpandedBox.width = 0;
+        }
+    }
+
+    _computeTrayExpandedWidth() {
+        if (!this._trayExpandedBox)
+            return 0;
+        this._trayExpandedBox.width = -1;
+        const [, naturalWidth] = this._trayExpandedBox.get_preferred_width(-1);
+        return Math.max(0, Math.ceil(naturalWidth));
+    }
+
+    _clearTrayCollapseTimer() {
+        if (this._trayCollapseTimerId) {
+            GLib.source_remove(this._trayCollapseTimerId);
+            this._trayCollapseTimerId = 0;
+        }
+    }
+
+    _isPointerInTrayArea(x, y) {
+        if (!this._trayArea)
+            return false;
+        if (x === undefined || y === undefined)
+            [x, y] = global.get_pointer();
+
+        const [ax, ay] = this._trayArea.get_transformed_position();
+        const aw = this._trayArea.width;
+        const ah = this._trayArea.height;
+        const pad = 6;
+        return x >= ax - pad && x <= ax + aw + pad &&
+            y >= ay - pad && y <= ay + ah + pad;
+    }
+
+    _expandTray() {
+        if (!this._trayExpandedBox || !this._trayArea || this._trayExpanded)
+            return;
+
+        this._clearTrayCollapseTimer();
+        this._trayExpanded = true;
+
+        const box = this._trayExpandedBox;
+        box.visible = true;
+        box.reactive = true;
+        const targetWidth = this._computeTrayExpandedWidth();
+        box.remove_all_transitions();
+        box.width = 0;
+        box.opacity = 0;
+        box.ease({
+            width: targetWidth,
+            opacity: 255,
+            duration: 160,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+    }
+
+    _collapseTray(immediate = false) {
+        if (!this._trayExpandedBox)
+            return;
+
+        this._clearTrayCollapseTimer();
+        if (!this._trayExpanded) {
+            if (immediate) {
+                this._trayExpandedBox.width = 0;
+                this._trayExpandedBox.opacity = 0;
+                this._trayExpandedBox.visible = false;
+            }
+            return;
+        }
+
+        this._trayExpanded = false;
+        const box = this._trayExpandedBox;
+        box.reactive = false;
+        box.remove_all_transitions();
+        if (immediate) {
+            box.width = 0;
+            box.opacity = 0;
+            box.visible = false;
+            return;
+        }
+        box.ease({
+            width: 0,
+            opacity: 0,
+            duration: 140,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onComplete: () => {
+                if (!this._trayExpanded && this._trayExpandedBox === box) {
+                    box.width = 0;
+                    box.opacity = 0;
+                    box.visible = false;
+                }
+            },
+        });
+    }
+
+    _scheduleTrayCollapse() {
+        if (!this._trayExpanded || this._trayCollapseTimerId)
+            return;
+
+        this._trayCollapseTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 280, () => {
+            this._trayCollapseTimerId = 0;
+            if ((this._trayMenu && this._trayMenu.isOpen) || this._isPointerInTrayArea())
+                return GLib.SOURCE_REMOVE;
+            this._collapseTray();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _updateTrayHoverState(x, y) {
+        if (!this._trayArea || !this._topBar)
+            return;
+
+        if (this._isBarHidden) {
+            this._collapseTray(true);
+            return;
+        }
+
+        if (this._trayMenu && this._trayMenu.isOpen) {
+            this._expandTray();
+            return;
+        }
+
+        if (this._isPointerInTrayArea(x, y)) {
+            this._clearTrayCollapseTimer();
+            this._expandTray();
+        } else if (this._trayExpanded) {
+            this._scheduleTrayCollapse();
+        }
+    }
+
+    _getTrayEntryWindows(entry) {
+        let wins = [];
+        if (entry.type === 'app') {
+            wins = entry.windows || [];
+        } else {
+            try {
+                wins = entry.info?.app?.get_windows?.() || [];
+            } catch (e) {
+                wins = [];
+            }
+        }
+        return wins.filter(w => w && !w.is_skip_taskbar?.());
+    }
+
+    _showTrayAppMenu(entry, sourceActor) {
+        this._closeAllMenus();
+
+        const menu = new PopupMenu.PopupMenu(sourceActor, 0.5, St.Side.TOP);
+        this._trayMenu = menu;
+        menu.actor.add_style_class_name('wave-wifi-menu');
+        menu.actor.width = 310;
+
+        menu.connect('destroy', () => {
+            if (this._trayMenu === menu) {
+                this._trayMenu = null;
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+                    if (!this._trayMenu && !this._isPointerInTrayArea())
+                        this._scheduleTrayCollapse();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        });
+
+        const entryWindows = this._getTrayEntryWindows(entry);
+        const app = entry.type === 'sni' ? entry.info?.app : entry.app;
+
+        // Header: App name
+        const headerItem = new PopupMenu.PopupMenuItem(entry.title, {
+            reactive: false,
+            can_focus: false,
+        });
+        menu.addMenuItem(headerItem);
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+        if (entryWindows.length > 1) {
+            for (const win of entryWindows.slice(0, 8)) {
+                const rawTitle = win.get_title?.() || entry.title;
+                const label = rawTitle.length > 48 ? rawTitle.slice(0, 48) + '…' : rawTitle;
+                const winItem = new PopupMenu.PopupMenuItem(label);
+                winItem.connect('activate', () => {
+                    this._closeAllMenus();
+                    this._activateTrayWindow(win);
+                });
+                menu.addMenuItem(winItem);
+            }
+        } else {
+            const showItem = new PopupMenu.PopupMenuItem(
+                entryWindows.length === 0 ? _('Abrir') : _('Mostrar')
+            );
+            showItem.connect('activate', () => {
+                this._closeAllMenus();
+                if (entryWindows.length === 1)
+                    this._activateTrayWindow(entryWindows[0]);
+                else
+                    this._activateTrayItem(entry);
+            });
+            menu.addMenuItem(showItem);
+        }
+
+        if (app) {
+            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+
+            const newWinItem = new PopupMenu.PopupMenuItem(_('Nueva ventana'));
+            newWinItem.connect('activate', () => {
+                this._closeAllMenus();
+                try {
+                    app.open_new_window(-1);
+                } catch (e) {
+                    console.warn('[WaveTopBar] Error opening new window:', e);
+                }
+            });
+            menu.addMenuItem(newWinItem);
+
+            if (entryWindows.length > 0 || entry.type === 'sni') {
+                const closeItem = new PopupMenu.PopupMenuItem(_('Cerrar aplicación'));
+                closeItem.connect('activate', () => {
+                    this._closeAllMenus();
+                    this._closeTrayApp(entry, app, entryWindows);
+                });
+                menu.addMenuItem(closeItem);
+            }
+        }
+
+        this._registerMenu(menu);
+        this._expandTray();
+    }
+
+    _activateTrayWindow(win) {
+        if (!win)
+            return;
+        try {
+            if (win.minimized)
+                win.unminimize();
+        } catch (e) {
+            // ignore
+        }
+        Main.activateWindow(win);
+    }
+
+    _closeTrayApp(entry, app, windows) {
+        if (windows && windows.length > 0) {
+            const timestamp = global.get_current_time();
+            for (const win of windows) {
+                try {
+                    win.delete(timestamp);
+                } catch (e) {
+                    // ignore
+                }
+            }
+            return;
+        }
+
+        try {
+            if (typeof app.request_quit === 'function')
+                app.request_quit();
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    _activateTrayItem(entry) {
+        if (entry.type === 'sni') {
+            const proxy = entry.record?.proxy;
+            if (!proxy)
+                return;
+            try {
+                proxy.call(
+                    'Activate',
+                    new GLib.Variant('(ii)', [0, 0]),
+                    Gio.DBusCallFlags.NONE,
+                    -1,
+                    null,
+                    null
+                );
+            } catch (e) {
+                console.warn('[WaveTopBar] Could not activate tray item:', e);
+            }
+            return;
+        }
+
+        const app = entry.app;
+        if (!app)
+            return;
+
+        const wins = (entry.windows || []).filter(w => w && !w.is_skip_taskbar?.());
+        if (wins.length > 0) {
+            const activeWorkspace = global.workspace_manager.get_active_workspace();
+            const win = wins.find(w => {
+                try {
+                    return activeWorkspace && w.get_workspace?.() === activeWorkspace;
+                } catch (e) {
+                    return false;
+                }
+            }) || wins[0];
+            this._activateTrayWindow(win);
+            return;
+        }
+
+        try {
+            app.open_new_window(-1);
+        } catch (e) {
+            try {
+                app.activate();
+            } catch (err) {
+                // ignore
+            }
         }
     }
 
@@ -3084,7 +4088,7 @@ export default class WaveTopBarExtension extends Extension {
 
         const onSourcesChanged = () => {
             this._updateNotificationBadge();
-            if (this._notificationsMenu && this._notificationsMenu.isOpen) {
+            if (this._clockMenu && this._clockMenu.isOpen) {
                 this._rebuildNotificationsList();
             }
         };
@@ -3210,7 +4214,8 @@ export default class WaveTopBarExtension extends Extension {
     _updateNotificationBadge() {
         if (!this._notificationsBadge) return;
         const count = this._getNotificationCount();
-        if (count > 0) {
+        const showNotif = this._settings ? this._settings.get_boolean('show-notifications') : true;
+        if (count > 0 && showNotif) {
             this._notificationsBadge.text = count > 99 ? '99+' : `${count}`;
             this._notificationsBadge.visible = true;
         } else {
@@ -3260,7 +4265,7 @@ export default class WaveTopBarExtension extends Extension {
             console.warn('[WaveTopBar] Error clearing notifications:', e);
         }
         this._updateNotificationBadge();
-        if (this._notificationsMenu && this._notificationsMenu.isOpen) {
+        if (this._clockMenu && this._clockMenu.isOpen) {
             this._rebuildNotificationsList();
         }
     }
@@ -3597,32 +4602,8 @@ export default class WaveTopBarExtension extends Extension {
         this._launchAndActivateApp(app, appId, appInfo, source);
     }
 
-    _toggleNotificationsMenu() {
-        if (this._notificationsMenu && this._notificationsMenu.isOpen) {
-            this._notificationsMenu.close();
-        } else {
-            this._showNotificationsMenu();
-        }
-    }
-
-    _showNotificationsMenu() {
-        this._closeAllMenus();
-
-        const menu = new PopupMenu.PopupMenu(this._notificationsBtn, 0.5, St.Side.TOP);
-        this._notificationsMenu = menu;
-        menu.actor.add_style_class_name('wave-wifi-menu');
-        menu.actor.add_style_class_name('wave-notifications-menu');
-        menu.actor.width = 350;
-
-        menu.connect('destroy', () => {
-            if (this._notificationsMenu === menu) {
-                this._notificationsMenu = null;
-                this._notificationsListBox = null;
-                this._notificationsClearAllBtn = null;
-            }
-        });
-
-        // 1. Header: "NOTIFICACIONES" + "Limpiar todo" button
+    _addNotificationsSection(menu) {
+        // Header: "NOTIFICACIONES" + "Limpiar todo" button
         const headerItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
@@ -3663,7 +4644,7 @@ export default class WaveTopBarExtension extends Extension {
         menu.addMenuItem(headerItem);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
-        // 2. Scrollable Notifications List
+        // Scrollable Notifications List
         const scrollItem = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
             can_focus: false,
@@ -3684,34 +4665,13 @@ export default class WaveTopBarExtension extends Extension {
         scrollItem.add_child(scrollView);
         menu.addMenuItem(scrollItem);
 
-        // 3. Footer: Settings shortcut
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-        const settingsItem = new PopupMenu.PopupMenuItem(_('Configuración de Notificaciones...'));
-        const settingsIcon = new St.Icon({
-            icon_name: 'preferences-system-notifications-symbolic',
-            fallback_icon_name: 'emblem-system-symbolic',
-            icon_size: 14,
-            style_class: 'wave-topbar-icon',
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        settingsItem.insert_child_at_index(settingsIcon, 0);
-        settingsItem.connect('activate', () => {
-            menu.close();
-            this._runCommandAsync(['gnome-control-center', 'notifications']);
-        });
-        menu.addMenuItem(settingsItem);
-
         // Fetch notifications once and sync clear button
         const notifs = this._getAllNotifications();
         if (this._notificationsClearAllBtn) {
             this._notificationsClearAllBtn.visible = notifs.length > 0;
         }
 
-        // Register menu into uiGroup FIRST so stage & styles are resolved without lag
-        this._registerMenu(menu);
-
-        // Populate notification cards
-        this._rebuildNotificationsList(notifs);
+        return notifs;
     }
 
     _rebuildNotificationsList(cachedNotifs) {
@@ -4648,13 +5608,57 @@ export default class WaveTopBarExtension extends Extension {
 
         const menu = new PopupMenu.PopupMenu(this._clockBtn, 0.9, St.Side.TOP);
         this._clockMenu = menu;
+        menu.actor.add_style_class_name('wave-wifi-menu');
+        menu.actor.add_style_class_name('wave-notifications-menu');
+        menu.actor.width = 350;
 
+        menu.connect('destroy', () => {
+            if (this._clockMenu === menu) {
+                this._clockMenu = null;
+                this._notificationsListBox = null;
+                this._notificationsClearAllBtn = null;
+            }
+        });
+
+        // 1. Date & time header
         const now = GLib.DateTime.new_now_local();
         const dateStr = now.format('%A, %d de %B de %Y') || now.format('%x');
-        const header = new PopupMenu.PopupMenuItem(dateStr, { reactive: false });
-        menu.addMenuItem(header);
+        const timeStr = now.format('%H:%M');
+
+        const dateItem = new PopupMenu.PopupBaseMenuItem({
+            reactive: false,
+            can_focus: false,
+            style_class: 'wave-wifi-header-item',
+        });
+        const dateBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            style: 'spacing: 2px;',
+        });
+        const timeLabel = new St.Label({
+            text: timeStr,
+            style: 'font-size: 24px; font-weight: 300;',
+            x_align: Clutter.ActorAlign.START,
+        });
+        const dayLabel = new St.Label({
+            text: dateStr,
+            style_class: 'wave-wifi-section-title',
+            x_align: Clutter.ActorAlign.START,
+        });
+        dateBox.add_child(timeLabel);
+        dateBox.add_child(dayLabel);
+        dateItem.add_child(dateBox);
+        menu.addMenuItem(dateItem);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
+        // 2. Notification Center (same place as macOS: inside the clock menu)
+        let notifs = null;
+        if (this._settings.get_boolean('show-notifications')) {
+            notifs = this._addNotificationsSection(menu);
+            menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        }
+
+        // 3. Calendar, date/time & notification settings
         const calItem = new PopupMenu.PopupMenuItem(_('Abrir Calendario'));
         calItem.connect('activate', () => {
             GLib.spawn_command_line_async('gnome-calendar');
@@ -4667,12 +5671,28 @@ export default class WaveTopBarExtension extends Extension {
         });
         menu.addMenuItem(dtSettingsItem);
 
-        menu.connect('destroy', () => {
-            if (this._clockMenu === menu)
-                this._clockMenu = null;
-        });
+        if (this._settings.get_boolean('show-notifications')) {
+            const notifSettingsItem = new PopupMenu.PopupMenuItem(_('Configuración de Notificaciones...'));
+            const settingsIcon = new St.Icon({
+                icon_name: 'preferences-system-notifications-symbolic',
+                fallback_icon_name: 'emblem-system-symbolic',
+                icon_size: 14,
+                style_class: 'wave-topbar-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            notifSettingsItem.insert_child_at_index(settingsIcon, 0);
+            notifSettingsItem.connect('activate', () => {
+                this._runCommandAsync(['gnome-control-center', 'notifications']);
+            });
+            menu.addMenuItem(notifSettingsItem);
+        }
 
+        // Register menu into uiGroup FIRST so stage & styles are resolved without lag
         this._registerMenu(menu);
+
+        // Populate notification cards
+        if (notifs !== null)
+            this._rebuildNotificationsList(notifs);
     }
 
     _toggleControlCenter() {
@@ -4840,8 +5860,8 @@ export default class WaveTopBarExtension extends Extension {
         if (this._wifiMenu && this._wifiMenu.isOpen) updateMenuTheme(this._wifiMenu);
         if (this._volumeMenu && this._volumeMenu.isOpen) updateMenuTheme(this._volumeMenu);
         if (this._batteryMenu && this._batteryMenu.isOpen) updateMenuTheme(this._batteryMenu);
-        if (this._notificationsMenu && this._notificationsMenu.isOpen) updateMenuTheme(this._notificationsMenu);
         if (this._clockMenu && this._clockMenu.isOpen) updateMenuTheme(this._clockMenu);
+        if (this._trayMenu && this._trayMenu.isOpen) updateMenuTheme(this._trayMenu);
         if (this._systemMenu && this._systemMenu.isOpen) updateMenuTheme(this._systemMenu);
         if (this._appMenu && this._appMenu.isOpen) updateMenuTheme(this._appMenu);
         if (this._contextMenu && this._contextMenu.isOpen) updateMenuTheme(this._contextMenu);
@@ -4914,6 +5934,15 @@ export default class WaveTopBarExtension extends Extension {
             `;
         }
 
+        if (this._trayIcon) {
+            const chevronFile = isLightMode ? 'tray-chevron-dark.svg' : 'tray-chevron-symbolic.svg';
+            this._trayIcon.gicon = new Gio.FileIcon({
+                file: Gio.File.new_for_path(
+                    GLib.build_filenamev([this.path, 'assets', chevronFile])
+                ),
+            });
+        }
+
         if (this._batteryDrawing) {
             this._batteryDrawing.queue_repaint();
         }
@@ -4942,7 +5971,6 @@ export default class WaveTopBarExtension extends Extension {
         const showBt = this._settings.get_boolean('show-bluetooth');
         const showVol = this._settings.get_boolean('show-volume');
         const showBat = this._settings.get_boolean('show-battery');
-        const showNotif = this._settings.get_boolean('show-notifications');
         const showCC = this._settings.get_boolean('show-control-center');
         const showClock = this._settings.get_boolean('show-clock');
 
@@ -4953,9 +5981,9 @@ export default class WaveTopBarExtension extends Extension {
         if (this._bluetoothBtn) this._bluetoothBtn.visible = showBt;
         if (this._volumeBtn) this._volumeBtn.visible = showVol;
         if (this._batteryBtn) this._batteryBtn.visible = showBat;
-        if (this._notificationsBtn) this._notificationsBtn.visible = showNotif;
         if (this._controlCenterBtn) this._controlCenterBtn.visible = showCC;
         if (this._clockBtn) this._clockBtn.visible = showClock;
+        this._updateNotificationBadge();
     }
 
     _setupWorkspaceOverviewKeybinding() {
@@ -4992,31 +6020,6 @@ export default class WaveTopBarExtension extends Extension {
         } else {
             Main.overview.hide();
         }
-    }
-
-    _updateWorkspaceIndicator() {
-        if (!this._workspaceLabel)
-            return;
-
-        const manager = global.workspace_manager;
-        const total = manager.get_n_workspaces();
-        let used = 0;
-
-        for (let i = 0; i < total; i++) {
-            const workspace = manager.get_workspace_by_index(i);
-            if (!workspace)
-                continue;
-
-            const hasWindows = workspace.list_windows().some(window =>
-                !window.is_skip_taskbar() && !window.is_on_all_workspaces());
-            if (hasWindows)
-                used++;
-        }
-
-        // Show at least the current workspace number, so the indicator also
-        // reflects an empty workspace the user has just switched to.
-        const active = manager.get_active_workspace_index();
-        this._workspaceLabel.text = `${Math.max(used, active + 1)}`;
     }
 
     _updateActiveApp() {
@@ -5634,11 +6637,6 @@ export default class WaveTopBarExtension extends Extension {
             this._batteryMenu.destroy();
             this._batteryMenu = null;
         }
-        if (this._notificationsMenu) {
-            this._notificationsMenu.close();
-            this._notificationsMenu.destroy();
-            this._notificationsMenu = null;
-        }
         if (this._mediaMenu) {
             this._mediaMenu.close();
             this._mediaMenu.destroy();
@@ -5657,6 +6655,11 @@ export default class WaveTopBarExtension extends Extension {
             this._clockMenu.close();
             this._clockMenu.destroy();
             this._clockMenu = null;
+        }
+        if (this._trayMenu) {
+            this._trayMenu.close();
+            this._trayMenu.destroy();
+            this._trayMenu = null;
         }
         if (this._contextMenu) {
             this._contextMenu.close();
@@ -5768,7 +6771,6 @@ export default class WaveTopBarExtension extends Extension {
         this._focusWin = win;
         this._focusWin.connectObject(
             'notify::title', () => this._updateActiveApp(),
-            'workspace-changed', () => this._updateWorkspaceIndicator(),
             'position-changed', () => this._scheduleCheck(),
             'size-changed', () => this._scheduleCheck(),
             'unmanaged', () => {
@@ -6061,7 +7063,7 @@ export default class WaveTopBarExtension extends Extension {
             this._bluetoothBtn,
             this._volumeBtn,
             this._batteryBtn,
-            this._notificationsBtn,
+            this._trayBtn,
             this._controlCenterBtn,
             this._clockBtn,
         ];
@@ -6123,6 +7125,7 @@ export default class WaveTopBarExtension extends Extension {
 
         this._isBarHidden = true;
         this._clearButtonsHover();
+        this._collapseTray(true);
 
         // Release the reserved space with the same duration/easing as the
         // bar's slide-out, so the maximized window expands in sync instead
@@ -6229,13 +7232,29 @@ export default class WaveTopBarExtension extends Extension {
         this._volumeBtn = null;
         this._volumeIcon = null;
 
+        // Teardown tray & release Caffeine inhibitor
+        if (this._caffeineActive || this._caffeineCookie !== null) {
+            try { this._setCaffeine(false); } catch (e) {}
+        }
+        if (this._trayTracker) {
+            this._trayTracker.destroy();
+            this._trayTracker = null;
+        }
+        this._clearTrayCollapseTimer();
+        this._teardownSniWatcher();
+        this._trayMenu = null;
+        this._trayArea = null;
+        this._trayBtn = null;
+        this._trayIcon = null;
+        this._trayExpandedBox = null;
+        this._trayCaffeineBtn = null;
+        this._trayCaffeineIcon = null;
+        this._trayExpanded = false;
+
         // Teardown notifications & banner placement
         this._teardownNotificationTracking();
         this._restoreNotificationBanners();
-        this._notificationsBtn = null;
-        this._notificationsIcon = null;
         this._notificationsBadge = null;
-        this._notificationsMenu = null;
         this._notificationsListBox = null;
         this._notificationsClearAllBtn = null;
 

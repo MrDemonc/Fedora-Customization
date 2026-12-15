@@ -177,10 +177,10 @@ export default class OhShellPreferences extends ExtensionPreferences {
         });
         page.add(elementsGroup);
 
-        // Menú Fedora / Sistema
+        // Menú Arch / Sistema
         const systemMenuRow = new Adw.SwitchRow({
-            title: _('Menú de Sistema Fedora (Izquierda)'),
-            subtitle: _('Botón con logo de Fedora para accesos rápidos, reinicio y apagado seguro.'),
+            title: _('Menú de Sistema Arch (Izquierda)'),
+            subtitle: _('Botón con logo de Arch Linux para accesos rápidos, reinicio y apagado seguro.'),
         });
         settings.bind('show-system-menu', systemMenuRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         elementsGroup.add(systemMenuRow);

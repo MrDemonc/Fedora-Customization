@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Fedora Setup - GNOME personalization helper
+# Arch Setup - GNOME personalization helper
 #
-# Turns a fresh Fedora GNOME install into a comfortable daily driver:
+# Turns a fresh Arch Linux GNOME install into a comfortable daily driver:
 #   - Reports the current GNOME extensions and their compatibility
 #   - Installs Papirus-Dark icons
 #   - Installs the Bibata Modern Ice cursor theme
@@ -10,22 +10,22 @@
 #   - Copies the wallpapers to ~/Pictures/wallpaper and sets Default.* as the
 #     desktop background
 #   - Installs the JetBrainsMono Nerd Font (terminal-only, Bold 10 pt)
-#   - Installs Fastfetch and areofyl/fetch for a true 3D animated Fedora logo
+#   - Installs Fastfetch and areofyl/fetch for a true 3D animated Arch logo
 #   - Makes Super open the application grid and Super+Space open GNOME's
 #     workspace overview
 #   - Adds an Omarchy-inspired Bash environment: Starship, history, smart
 #     completion, aliases and modern CLI tools
 #
 # Usage:
-#   ./fedora-setup.sh                 # Interactive menu
-#   ./fedora-setup.sh all             # Run the full personalization
-#   ./fedora-setup.sh check           # Diagnose GNOME extensions only
-#   ./fedora-setup.sh icons           # Papirus-Dark
-#   ./fedora-setup.sh wallpaper       # Copy wallpapers and set Default.*
-#   ./fedora-setup.sh font            # JetBrainsMono Nerd Font
-#   ./fedora-setup.sh keybindings     # Super / workspace shortcuts
-#   ./fedora-setup.sh shell           # Starship + Bash environment
-#   ./fedora-setup.sh restore         # Restore GNOME keybindings
+#   ./arch-setup.sh                 # Interactive menu
+#   ./arch-setup.sh all             # Run the full personalization
+#   ./arch-setup.sh check           # Diagnose GNOME extensions only
+#   ./arch-setup.sh icons           # Papirus-Dark
+#   ./arch-setup.sh wallpaper       # Copy wallpapers and set Default.*
+#   ./arch-setup.sh font            # JetBrainsMono Nerd Font
+#   ./arch-setup.sh keybindings     # Super / workspace shortcuts
+#   ./arch-setup.sh shell           # Starship + Bash environment
+#   ./arch-setup.sh restore         # Restore GNOME keybindings
 #
 # The script is idempotent: it can be re-run safely. Existing files are backed
 # up before being replaced.
@@ -44,11 +44,11 @@ OH_SHELL_SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/OhShell@demonc/sc
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.zip"
 STARSHIP_INSTALL_URL="https://starship.rs/install.sh"
 PAPIRUS_REPO="https://github.com/PapirusDevelopmentTeam/papirus-icon-theme.git"
-WALLPAPER_RAW_BASE="https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/wallpapers"
+WALLPAPER_RAW_BASE="https://raw.githubusercontent.com/MrDemonc/Fedora-Customization/arch/wallpapers"
 CURSOR_THEME="Bibata-Modern-Ice"
 CURSOR_URL="https://github.com/ful1e5/Bibata_Cursor/releases/download/v2.0.7/Bibata-Modern-Ice.tar.xz"
 INTERFACE_SCALE_FACTOR="0.9"
-INTERFACE_SCALE_BACKUP="$CONFIG_HOME/fedora-setup/interface-scale.backup"
+INTERFACE_SCALE_BACKUP="$CONFIG_HOME/arch-setup/interface-scale.backup"
 ARDIA_WRAPPER="$HOME/.local/bin/ardia-gnome-scale"
 ARDIA_DESKTOP="$DATA_HOME/applications/ardia.desktop"
 FASTFETCH_VERSION="2.72.0"
@@ -61,10 +61,10 @@ FETCH_BIN="$HOME/.local/bin/fetch"
 REQUIRED_EXTENSIONS=("OhShell@demonc")
 APP_VIEW_EXT_UUID="start-overlay-in-application-view@Hex_cz"
 APP_VIEW_EXT_PK=5040
-SHELL_PACKAGES=(bash-completion fzf zoxide eza bat ripgrep fd-find curl unzip fontconfig)
+SHELL_PACKAGES=(bash-completion fzf zoxide eza bat ripgrep fd curl unzip fontconfig)
 
-MANAGED_BEGIN="# >>> fedora-setup >>>"
-MANAGED_END="# <<< fedora-setup <<<"
+MANAGED_BEGIN="# >>> arch-setup >>>"
+MANAGED_END="# <<< arch-setup <<<"
 
 ASSUME_YES=0
 
@@ -186,23 +186,23 @@ PY
     fi
 }
 
-ensure_dnf_packages() {
+ensure_pacman_packages() {
     local -a missing=()
     local package
 
-    if ! have dnf; then
-        warn "dnf was not found. This helper targets Fedora Linux."
+    if ! have pacman; then
+        warn "pacman was not found. This helper targets Arch Linux."
         return 1
     fi
 
     for package in "$@"; do
-        rpm -q "$package" >/dev/null 2>&1 || missing+=("$package")
+        pacman -Q "$package" >/dev/null 2>&1 || missing+=("$package")
     done
 
     ((${#missing[@]} == 0)) && return 0
 
     info "Installing packages: ${missing[*]}"
-    run_sudo dnf install -y "${missing[@]}"
+    run_sudo pacman -S --needed --noconfirm "${missing[@]}"
 }
 
 gnome_shell_major() {
@@ -218,7 +218,7 @@ check_environment() {
     if [[ -r /etc/os-release ]]; then
         # shellcheck disable=SC1091
         . /etc/os-release
-        info "Distribution : ${PRETTY_NAME:-Fedora Linux}"
+        info "Distribution : ${PRETTY_NAME:-Arch Linux}"
     else
         info "Distribution : unknown"
     fi
@@ -403,7 +403,7 @@ check_extensions() {
             fi
         else
             warn "Run the suite installer first:"
-            printf '    curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/install.sh | bash\n'
+            printf '    curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Customization/arch/install.sh | bash\n'
         fi
     else
         ok "OhShell is installed."
@@ -445,9 +445,9 @@ install_papirus_from_github() {
 setup_icons() {
     section "Papirus-Dark icon theme"
 
-    if ! rpm -q papirus-icon-theme >/dev/null 2>&1; then
-        if ! ensure_dnf_packages papirus-icon-theme; then
-            warn "The Fedora package could not be installed. Trying the upstream installer..."
+    if ! pacman -Q papirus-icon-theme >/dev/null 2>&1; then
+        if ! ensure_pacman_packages papirus-icon-theme; then
+            warn "The Arch package could not be installed. Trying the upstream installer..."
             install_papirus_from_github || warn "Papirus could not be installed."
         fi
     else
@@ -470,7 +470,7 @@ setup_icons() {
 setup_cursor() {
     section "Modern mouse cursor"
 
-    ensure_dnf_packages curl xz tar >/dev/null 2>&1 || true
+    ensure_pacman_packages curl xz tar >/dev/null 2>&1 || true
 
     local icons_dir="$DATA_HOME/icons"
     local target="$icons_dir/$CURSOR_THEME"
@@ -553,10 +553,10 @@ ardia_scale_is_one() {
 
 remove_ardia_compat() {
     local removed=0
-    if [[ -f "$ARDIA_WRAPPER" ]] && grep -qF "Managed by fedora-setup" "$ARDIA_WRAPPER" 2>/dev/null; then
+    if [[ -f "$ARDIA_WRAPPER" ]] && grep -qF "Managed by arch-setup" "$ARDIA_WRAPPER" 2>/dev/null; then
         rm -f "$ARDIA_WRAPPER" && removed=1
     fi
-    if [[ -f "$ARDIA_DESKTOP" ]] && grep -qF "X-Fedora-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
+    if [[ -f "$ARDIA_DESKTOP" ]] && grep -qF "X-Arch-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
         rm -f "$ARDIA_DESKTOP" && removed=1
     fi
     if (( removed )); then
@@ -577,14 +577,14 @@ sync_ardia_compat() {
         return 0
     fi
 
-    if [[ -f "$ARDIA_DESKTOP" ]] && ! grep -qF "X-Fedora-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
+    if [[ -f "$ARDIA_DESKTOP" ]] && ! grep -qF "X-Arch-Setup-Managed=true" "$ARDIA_DESKTOP" 2>/dev/null; then
         warn "Ardia already has its own desktop entry at $ARDIA_DESKTOP; leaving it untouched."
         return 0
     fi
 
     write_config "$ARDIA_WRAPPER" <<'EOF'
 #!/usr/bin/env bash
-# Managed by fedora-setup: Ardia crops web pages on Wayland when GNOME's
+# Managed by arch-setup: Ardia crops web pages on Wayland when GNOME's
 # text-scaling-factor is not 1.0 (ardia-browser/ardia#7499). Keep ui_scale at
 # 1.0 so the page surface matches the host surface.
 set -u
@@ -621,7 +621,7 @@ Terminal=false
 Categories=Network;WebBrowser;
 MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=ardia
-X-Fedora-Setup-Managed=true
+X-Arch-Setup-Managed=true
 EOF
 
     if have update-desktop-database; then
@@ -750,7 +750,7 @@ TERMINAL_FONT="JetBrainsMono Nerd Font Bold 10"
 setup_font() {
     section "JetBrainsMono Nerd Font"
 
-    ensure_dnf_packages curl unzip fontconfig >/dev/null 2>&1 || true
+    ensure_pacman_packages curl unzip fontconfig >/dev/null 2>&1 || true
 
     if font_bold_is_installed; then
         ok "JetBrainsMono Nerd Font Bold is already available."
@@ -812,7 +812,7 @@ setup_font() {
 }
 
 # ------------------------------------------------------------------------------
-# Fastfetch + areofyl/fetch with an animated 3D Fedora logo
+# Fastfetch + areofyl/fetch with an animated 3D Arch logo
 # ------------------------------------------------------------------------------
 setup_fastfetch() {
     section "Fastfetch"
@@ -827,7 +827,7 @@ setup_fastfetch() {
             ;;
     esac
 
-    ensure_dnf_packages curl tar gzip >/dev/null 2>&1 || true
+    ensure_pacman_packages curl tar gzip >/dev/null 2>&1 || true
 
     if have fastfetch; then
         installed_version="$(fastfetch --version 2>/dev/null | awk 'NR==1 {print $2}')"
@@ -871,7 +871,7 @@ setup_fastfetch() {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
   "logo": {
     "type": "spin",
-    "source": "fedora",
+    "source": "arch",
     "padding": { "top": 0, "left": 1, "right": 2, "bottom": 0 },
     "spin": {
       "speed": { "perRound": 8 },
@@ -936,7 +936,7 @@ setup_fetch3d() {
 
     if [[ -x "$FETCH_BIN" ]]; then
         ok "areofyl/fetch is already installed."
-    elif ensure_dnf_packages gcc make git; then
+    elif ensure_pacman_packages gcc make git; then
         local temporary
         temporary="$(mktemp -d /tmp/fetch3d.XXXXXX)"
 
@@ -990,11 +990,12 @@ colors
 EOF
     ok "Minimalist 3D config written to $FETCH_CONFIG"
 
-    info "The full Fedora logo is taken from fastfetch automatically."
+    info "The full Arch logo is taken from fastfetch automatically."
 
     if [[ ! -x "$FETCH_BIN" ]] && ! have fetch; then
-        warn "fetch is not installed yet. Install it with:"
-        warn "  sudo dnf copr enable -y realorangekun/fetch && sudo dnf install -y fetch"
+        warn "fetch is not installed yet. You can build it from source or install it from the AUR:"
+        warn "  git clone https://github.com/areofyl/fetch.git && make -C fetch CC=gcc && sudo make -C fetch install"
+        warn "  yay -S fetch   # or another AUR helper"
         return 1
     fi
 }
@@ -1123,6 +1124,11 @@ install_starship() {
         return 0
     fi
 
+    if ensure_pacman_packages starship >/dev/null 2>&1 && have starship; then
+        ok "Starship installed from the Arch repositories."
+        return 0
+    fi
+
     mkdir -p "$HOME/.local/bin"
     info "Installing Starship in $HOME/.local/bin..."
     if curl -fsSL "$STARSHIP_INSTALL_URL" | sh -s -- -y --bin-dir "$HOME/.local/bin"; then
@@ -1179,7 +1185,7 @@ write_shell_files() {
     mkdir -p "$BASHRC_D" || return 1
 
     write_config "$BASHRC_D/10-history-completion.sh" <<'EOF'
-# Managed by fedora-setup.sh - history and completion
+# Managed by arch-setup.sh - history and completion
 [[ $- != *i* ]] && return
 
 # --- History ---------------------------------------------------------------
@@ -1217,7 +1223,7 @@ fi
 EOF
 
     write_config "$BASHRC_D/20-starship.sh" <<'EOF'
-# Managed by fedora-setup.sh - Starship prompt
+# Managed by arch-setup.sh - Starship prompt
 [[ $- != *i* ]] && return
 [[ "${TERM:-}" == "dumb" ]] && return
 
@@ -1228,7 +1234,7 @@ fi
 EOF
 
     write_config "$BASHRC_D/30-aliases.sh" <<'EOF'
-# Managed by fedora-setup.sh - Omarchy-inspired aliases
+# Managed by arch-setup.sh - Omarchy-inspired aliases
 [[ $- != *i* ]] && return
 
 # Navigation
@@ -1287,7 +1293,7 @@ mkcd() { mkdir -p "$1" && cd "$1"; }
 EOF
 
     write_config "$BASHRC_D/40-tools.sh" <<'EOF'
-# Managed by fedora-setup.sh - modern CLI tools
+# Managed by arch-setup.sh - modern CLI tools
 [[ $- != *i* ]] && return
 
 export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
@@ -1373,7 +1379,7 @@ EOF
 setup_shell() {
     section "Shell and terminal (Omarchy-inspired)"
 
-    ensure_dnf_packages "${SHELL_PACKAGES[@]}" || warn "Some optional packages could not be installed."
+    ensure_pacman_packages "${SHELL_PACKAGES[@]}" || warn "Some optional packages could not be installed."
 
     install_starship || true
 
@@ -1398,21 +1404,22 @@ Useful notes:
   - Super+Space opens the workspace overview.
   - GNOME's original dynamic workspace behavior is used.
   - OhShell TopBar provides the macOS-style top bar and dock.
-  - GNOME interface scale reduced to 0.9 (undo: ./fedora-setup.sh scale-reset).
+  - GNOME interface scale reduced to 0.9 (undo: ./arch-setup.sh scale-reset).
   - Ardia runs with a 1x Chromium scale while GNOME text is not 1.0, so its
     web pages fill the window (upstream issue #7499).
-  - Run 'fetch' for the full Fedora logo animated in 3D (any key stops it).
+  - Run 'fetch' for the full Arch logo animated in 3D (any key stops it).
   - Starship, history, case-insensitive completion and aliases are loaded in
     new terminals.
   - Log out and back in if the GNOME extensions or keybindings do not refresh.
 
 Undo the GNOME keybinding changes:
-  ./fedora-setup.sh restore
+  ./arch-setup.sh restore
 
 EOF
 }
 
 run_all() {
+    ensure_pacman_packages glib2 gnome-shell python xdg-user-dirs 2>/dev/null || warn "Some base GNOME packages could not be installed."
     check_environment
     check_extensions
     setup_icons
@@ -1427,7 +1434,7 @@ run_all() {
 }
 
 print_menu() {
-    echo -e "${BOLD}Fedora Setup - what would you like to do?${RESET}"
+    echo -e "${BOLD}Arch Setup - what would you like to do?${RESET}"
     echo "  1) Full personalization (recommended)"
     echo "  2) Check GNOME environment and extensions"
     echo "  3) Install Papirus-Dark icons"
@@ -1435,7 +1442,7 @@ print_menu() {
     echo "  5) Reduce GNOME interface scale"
     echo "  6) Copy wallpapers and set Default.* as background"
     echo "  7) Install JetBrainsMono Nerd Font"
-    echo "  8) Install Fastfetch + animated 3D Fedora logo"
+    echo "  8) Install Fastfetch + animated 3D Arch logo"
     echo "  9) Configure Super key / workspace shortcuts"
     echo " 10) Configure terminal (Starship, history, completion, aliases)"
     echo " 11) Restore GNOME keybindings"
@@ -1485,7 +1492,7 @@ Commands:
   scale-reset    Restore the previous interface scale
   wallpaper      Copy wallpapers to ~/Pictures/wallpaper and set Default.*
   font           Install the JetBrainsMono Nerd Font
-  fastfetch      Install Fastfetch and the animated 3D Fedora config
+  fastfetch      Install Fastfetch and the animated 3D Arch config
   keybindings    Super -> app grid, Super+Space -> workspace overview
   shell          Install Starship, Bash history/completion, aliases and tools
   restore        Restore the GNOME keybindings saved before setup

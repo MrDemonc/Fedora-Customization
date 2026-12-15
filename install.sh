@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# OhShell (TopBar + Dock) - Unified Extension Installer
+# OhShell (TopBar + Dock) - Arch Linux + GNOME Installer
 # Supports local execution and remote execution via curl:
-#   curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Customization/arch/install.sh | bash
 # ==============================================================================
 set -e
 
@@ -32,11 +32,12 @@ handle_remote_mode() {
         TMP_DIR=$(mktemp -d /tmp/ohshell-ext.XXXXXX)
         trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
-        REPO_URL="https://github.com/MrDemonc/Fedora-Extensions"
+        REPO_URL="https://github.com/MrDemonc/Fedora-Customization"
+        REPO_BRANCH="arch"
         CLONED=0
 
         if command -v git &>/dev/null; then
-            if git clone --depth 1 "$REPO_URL.git" "$TMP_DIR/repo" 2>/dev/null; then
+            if git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL.git" "$TMP_DIR/repo" 2>/dev/null; then
                 CLONED=1
                 SCRIPT_DIR="$TMP_DIR/repo"
             fi
@@ -44,8 +45,8 @@ handle_remote_mode() {
 
         if [ "$CLONED" -eq 0 ]; then
             echo -e "${CYAN}[*] Downloading source tarball from GitHub...${RESET}"
-            curl -fsSL "$REPO_URL/archive/refs/heads/main.tar.gz" | tar -xz -C "$TMP_DIR"
-            EXTRACTED_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "Fedora-Extensions-*" | head -n 1)
+            curl -fsSL "$REPO_URL/archive/refs/heads/$REPO_BRANCH.tar.gz" | tar -xz -C "$TMP_DIR"
+            EXTRACTED_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "Fedora-Customization-*" | head -n 1)
             if [ -n "$EXTRACTED_DIR" ] && [ -d "$EXTRACTED_DIR" ]; then
                 SCRIPT_DIR="$EXTRACTED_DIR"
             else
@@ -60,7 +61,7 @@ handle_remote_mode() {
 print_banner() {
     echo -e "${BLUE}${BOLD}"
     echo "=========================================================="
-    echo "          OhShell - Unified Extension Installer           "
+    echo "          OhShell - Arch Linux (GNOME) Installer           "
     echo "                  (TopBar + Dock)                         "
     echo "=========================================================="
     echo -e "${RESET}"
@@ -152,6 +153,41 @@ remove_old_extensions() {
     done
 }
 
+check_arch_dependencies() {
+    local -a missing=()
+    local cmd pkg
+
+    for pair in \
+        "glib-compile-schemas:glib2" \
+        "gsettings:glib2" \
+        "python3:python" \
+        "gnome-extensions:gnome-shell"; do
+        cmd="${pair%%:*}"
+        pkg="${pair##*:}"
+        if ! command -v "$cmd" &>/dev/null; then
+            local exists=0
+            for m in "${missing[@]:-}"; do
+                [[ "$m" == "$pkg" ]] && exists=1
+            done
+            (( exists == 0 )) && missing+=("$pkg")
+        fi
+    done
+
+    ((${#missing[@]} == 0)) && return 0
+
+    if ! command -v pacman &>/dev/null; then
+        echo -e "${YELLOW}    [!] Missing Arch packages: ${missing[*]} (install them before using OhShell).${RESET}"
+        return 1
+    fi
+
+    echo -e "${CYAN}[*] Installing missing Arch packages: ${missing[*]}${RESET}"
+    if [[ "${EUID}" -eq 0 ]]; then
+        pacman -S --needed --noconfirm "${missing[@]}"
+    else
+        sudo pacman -S --needed --noconfirm "${missing[@]}"
+    fi
+}
+
 install_ohshell() {
     echo -e "${CYAN}${BOLD}--> Installing OhShell ($UUID)...${RESET}"
     local src="$SCRIPT_DIR/OhShell"
@@ -161,6 +197,8 @@ install_ohshell() {
         echo -e "${YELLOW}Error: Directory not found: $src${RESET}"
         return 1
     fi
+
+    check_arch_dependencies || return 1
 
     echo "    1. Compiling GSettings schemas..."
     glib-compile-schemas "$src/schemas"

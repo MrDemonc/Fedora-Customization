@@ -29,7 +29,7 @@
     <key name="show-system-menu" type="b">
       <default>true</default>
       <summary>Show System Menu</summary>
-      <description>Show Fedora logo button on the left with shutdown/settings options.</description>
+      <description>Show Arch Linux logo button on the left with shutdown/settings options.</description>
     </key>
     <key name="show-active-app" type="b">
       <default>true</default>

@@ -2,7 +2,7 @@
    Wave Top Bar Extension
    GNOME Shell 45+ (ESM)
    Modern, elegant macOS-inspired top bar featuring:
-   - Fedora logo system menu with crash-proof native SystemActions
+   - Arch Linux logo system menu with crash-proof native SystemActions
    - Active application title in bold (without icon)
    - Native background blur (glassmorphism) without borders
    - Spotlight file & app search with directory opening in Nautilus
@@ -452,7 +452,7 @@ export default class OhShellTopBar {
         this._topBarBg.connect('button-press-event', handleRightClick);
         this._contentBox.connect('button-press-event', handleRightClick);
 
-        // Left section (Fedora Logo + Active App name only)
+        // Left section (Arch Logo + Active App name only)
         this._leftBox = new St.BoxLayout({
             style_class: 'wave-topbar-left',
             x_align: Clutter.ActorAlign.START,
@@ -550,7 +550,7 @@ export default class OhShellTopBar {
         this._contentBox.add_child(this._rightBox);
         this._rightBox.connect('button-press-event', handleRightClick);
 
-        // 1. Fedora Logo Button (System Menu)
+        // 1. Arch Linux Logo Button (System Menu)
         this._logoBtn = new St.Button({
             style_class: 'wave-topbar-btn wave-topbar-logo',
             can_focus: false,
@@ -559,12 +559,12 @@ export default class OhShellTopBar {
             y_align: Clutter.ActorAlign.FILL,
         });
 
-        const fedoraSvg = Gio.File.new_for_path(
-            GLib.build_filenamev([this.path, 'assets', 'fedora-logo-white.svg'])
+        const archSvg = Gio.File.new_for_path(
+            GLib.build_filenamev([this.path, 'assets', 'arch-logo-white.svg'])
         );
         this._logoIcon = new St.Icon({
-            gicon: new Gio.FileIcon({ file: fedoraSvg }),
-            fallback_icon_name: 'fedora-logo-icon',
+            gicon: new Gio.FileIcon({ file: archSvg }),
+            fallback_icon_name: 'archlinux-logo',
             icon_size: 14,
             style_class: 'wave-topbar-icon',
             y_align: Clutter.ActorAlign.CENTER,
@@ -6091,7 +6091,7 @@ export default class OhShellTopBar {
         this._systemMenu = menu;
 
         // Header
-        const header = new PopupMenu.PopupMenuItem(_('Fedora Linux'), { reactive: false });
+        const header = new PopupMenu.PopupMenuItem(_('Arch Linux'), { reactive: false });
         menu.addMenuItem(header);
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 

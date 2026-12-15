@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Demonc Extensions Suite - Master Installer
+# OhShell (TopBar + Dock) - Unified Extension Installer
 # Supports local execution and remote execution via curl:
 #   curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/install.sh | bash
 # ==============================================================================
@@ -14,10 +14,8 @@ else
 fi
 
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions"
-TOPBAR_UUID="MyTopBar@demonc"
-DOCK_UUID="MyDock@demonc"
-OLD_TOPBAR_UUID="wave-topbar@demonc"
-OLD_DOCK_UUID="mac-wave-dock@demonc"
+UUID="OhShell@demonc"
+OLD_UUIDS=("MyTopBar@demonc" "MyDock@demonc" "wave-topbar@demonc" "mac-wave-dock@demonc")
 
 # Colors for terminal output
 GREEN="\033[0;32m"
@@ -29,9 +27,9 @@ RESET="\033[0m"
 
 # Remote execution handler (curl ... | bash)
 handle_remote_mode() {
-    if [ ! -d "$SCRIPT_DIR/MyTopBar" ] || [ ! -d "$SCRIPT_DIR/MyDock" ]; then
-        echo -e "${CYAN}[*] Remote execution detected. Fetching Demonc-extencions source files...${RESET}"
-        TMP_DIR=$(mktemp -d /tmp/demonc-ext.XXXXXX)
+    if [ ! -d "$SCRIPT_DIR/OhShell" ]; then
+        echo -e "${CYAN}[*] Remote execution detected. Fetching OhShell source files...${RESET}"
+        TMP_DIR=$(mktemp -d /tmp/ohshell-ext.XXXXXX)
         trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
         REPO_URL="https://github.com/MrDemonc/Fedora-Extensions"
@@ -47,11 +45,11 @@ handle_remote_mode() {
         if [ "$CLONED" -eq 0 ]; then
             echo -e "${CYAN}[*] Downloading source tarball from GitHub...${RESET}"
             curl -fsSL "$REPO_URL/archive/refs/heads/main.tar.gz" | tar -xz -C "$TMP_DIR"
-            EXTRACTED_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "Demonc-extencions-*" | head -n 1)
+            EXTRACTED_DIR=$(find "$TMP_DIR" -maxdepth 1 -type d -name "Fedora-Extensions-*" | head -n 1)
             if [ -n "$EXTRACTED_DIR" ] && [ -d "$EXTRACTED_DIR" ]; then
                 SCRIPT_DIR="$EXTRACTED_DIR"
             else
-                echo -e "${YELLOW}Error: Could not download extension components from repository.${RESET}"
+                echo -e "${YELLOW}Error: Could not download OhShell source files from repository.${RESET}"
                 exit 1
             fi
         fi
@@ -62,8 +60,8 @@ handle_remote_mode() {
 print_banner() {
     echo -e "${BLUE}${BOLD}"
     echo "=========================================================="
-    echo "          Demonc Extensions Suite - Installer             "
-    echo "                  (MyTopBar & MyDock)                     "
+    echo "          OhShell - Unified Extension Installer           "
+    echo "                  (TopBar + Dock)                         "
     echo "=========================================================="
     echo -e "${RESET}"
 }
@@ -101,10 +99,63 @@ except Exception:
 " 2>/dev/null || true
 }
 
-install_topbar() {
-    echo -e "${CYAN}${BOLD}--> Installing MyTopBar ($TOPBAR_UUID)...${RESET}"
-    local src="$SCRIPT_DIR/MyTopBar"
-    local dest="$EXT_DIR/$TOPBAR_UUID"
+migrate_old_settings() {
+    local new_schema_dir="$EXT_DIR/$UUID/schemas"
+    local old_uuid old_schema old_dir
+
+    for pair in \
+        "MyTopBar@demonc:org.gnome.shell.extensions.mytopbar" \
+        "MyDock@demonc:org.gnome.shell.extensions.mydock"; do
+        old_uuid="${pair%%:*}"
+        old_schema="${pair##*:}"
+        old_dir="$EXT_DIR/$old_uuid/schemas"
+        [[ -d "$old_dir" ]] || continue
+
+        python3 - "$old_dir" "$new_schema_dir" "$old_schema" <<'PY' 2>/dev/null || true
+import os, subprocess, sys
+
+old_dir, new_dir, old_schema = sys.argv[1:4]
+env_old = dict(os.environ, GSETTINGS_SCHEMA_DIR=old_dir)
+env_new = dict(os.environ, GSETTINGS_SCHEMA_DIR=new_dir)
+
+try:
+    out = subprocess.check_output(
+        ['gsettings', 'list-recursively', old_schema], env=env_old
+    ).decode()
+except Exception:
+    sys.exit(0)
+
+for line in out.splitlines():
+    parts = line.split(' ', 2)
+    if len(parts) != 3:
+        continue
+    _, key, value = parts
+    try:
+        subprocess.check_call(
+            ['gsettings', 'set', 'org.gnome.shell.extensions.ohshell', key, value],
+            env=env_new,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+PY
+    done
+}
+
+remove_old_extensions() {
+    local old_uuid
+    for old_uuid in "${OLD_UUIDS[@]}"; do
+        gnome-extensions disable "$old_uuid" 2>/dev/null || true
+        remove_from_gsettings "$old_uuid"
+        rm -rf "$EXT_DIR/$old_uuid" 2>/dev/null || true
+    done
+}
+
+install_ohshell() {
+    echo -e "${CYAN}${BOLD}--> Installing OhShell ($UUID)...${RESET}"
+    local src="$SCRIPT_DIR/OhShell"
+    local dest="$EXT_DIR/$UUID"
 
     if [ ! -d "$src" ]; then
         echo -e "${YELLOW}Error: Directory not found: $src${RESET}"
@@ -120,69 +171,36 @@ install_topbar() {
     mkdir -p "$dest"
     cp -r "$src"/* "$dest/"
 
-    # Remove any old legacy duplicate
-    rm -rf "$EXT_DIR/$OLD_TOPBAR_UUID" 2>/dev/null || true
-    remove_from_gsettings "$OLD_TOPBAR_UUID"
+    echo "    3. Migrating settings from MyTopBar / MyDock (if installed)..."
+    migrate_old_settings
 
-    echo "    3. Enabling in GNOME Shell..."
-    enable_in_gsettings "$TOPBAR_UUID"
+    echo "    4. Removing old MyTopBar / MyDock extensions..."
+    remove_old_extensions
 
-    echo "    4. Reloading extension in real time..."
-    gnome-extensions disable "$TOPBAR_UUID" 2>/dev/null || true
+    echo "    5. Enabling in GNOME Shell..."
+    enable_in_gsettings "$UUID"
+
+    echo "    6. Reloading extension in real time..."
+    gnome-extensions disable "$UUID" 2>/dev/null || true
     sleep 0.5
-    gnome-extensions enable "$TOPBAR_UUID" 2>/dev/null || true
+    gnome-extensions enable "$UUID" 2>/dev/null || true
 
-    echo -e "${GREEN}    ✓ MyTopBar successfully installed and activated.${RESET}\n"
-}
-
-install_dock() {
-    echo -e "${CYAN}${BOLD}--> Installing MyDock ($DOCK_UUID)...${RESET}"
-    local src="$SCRIPT_DIR/MyDock"
-    local dest="$EXT_DIR/$DOCK_UUID"
-
-    if [ ! -d "$src" ]; then
-        echo -e "${YELLOW}Error: Directory not found: $src${RESET}"
-        return 1
+    if ! gnome-extensions info "$UUID" >/dev/null 2>&1; then
+        echo -e "${YELLOW}    [!] The current GNOME Shell session does not know the new OhShell UUID yet.${RESET}"
+        echo -e "${YELLOW}        Log out and back in (on Wayland) to load OhShell.${RESET}"
     fi
 
-    echo "    1. Compiling GSettings schemas..."
-    glib-compile-schemas "$src/schemas"
-
-    echo "    2. Installing extension files to $dest..."
-    mkdir -p "$EXT_DIR"
-    rm -rf "$dest"
-    mkdir -p "$dest"
-    cp -r "$src/metadata.json" \
-          "$src/extension.js" \
-          "$src/pointerTracker.js" \
-          "$src/prefs.js" \
-          "$src/stylesheet.css" \
-          "$src/schemas" \
-          "$dest/"
-
-    # Remove any old legacy duplicate
-    rm -rf "$EXT_DIR/$OLD_DOCK_UUID" 2>/dev/null || true
-    remove_from_gsettings "$OLD_DOCK_UUID"
-
-    echo "    3. Enabling in GNOME Shell..."
-    enable_in_gsettings "$DOCK_UUID"
-
-    echo "    4. Reloading extension in real time..."
-    gnome-extensions disable "$DOCK_UUID" 2>/dev/null || true
-    sleep 0.5
-    gnome-extensions enable "$DOCK_UUID" 2>/dev/null || true
-
-    echo -e "${GREEN}    ✓ MyDock successfully installed and activated.${RESET}\n"
+    echo -e "${GREEN}    ✓ OhShell successfully installed and activated.${RESET}\n"
 }
 
 uninstall_extensions() {
-    echo -e "${YELLOW}${BOLD}--> Uninstalling extensions...${RESET}"
-    for uuid in "$TOPBAR_UUID" "$DOCK_UUID" "$OLD_TOPBAR_UUID" "$OLD_DOCK_UUID"; do
+    echo -e "${YELLOW}${BOLD}--> Uninstalling OhShell...${RESET}"
+    for uuid in "$UUID" "${OLD_UUIDS[@]}"; do
         gnome-extensions disable "$uuid" 2>/dev/null || true
         remove_from_gsettings "$uuid"
         rm -rf "$EXT_DIR/$uuid"
     done
-    echo -e "${GREEN}✓ Both extensions have been successfully uninstalled.${RESET}"
+    echo -e "${GREEN}✓ OhShell has been successfully uninstalled.${RESET}"
 }
 
 # --- Main Flow ---
@@ -194,69 +212,51 @@ ACTION="$1"
 # If no argument provided, show interactive menu
 if [ -z "$ACTION" ]; then
     echo -e "${BOLD}What would you like to do?${RESET}"
-    echo "  1) Install both extensions (MyTopBar + MyDock) [Recommended]"
-    echo "  2) Install MyTopBar only (Top bar)"
-    echo "  3) Install MyDock only (Bottom dock)"
-    echo "  4) Uninstall extensions"
-    echo "  5) Exit"
+    echo "  1) Install/update OhShell (TopBar + Dock) [Recommended]"
+    echo "  2) Uninstall OhShell"
+    echo "  3) Exit"
     echo ""
 
-    # Read from /dev/tty if available (vital when invoked via `curl ... | bash`)
     if [ -t 0 ]; then
-        read -r -p "Select an option [1-5] (default 1): " USER_CHOICE
+        read -r -p "Select an option [1-3] (default 1): " USER_CHOICE
     elif [ -e /dev/tty ]; then
-        read -r -p "Select an option [1-5] (default 1): " USER_CHOICE < /dev/tty
+        read -r -p "Select an option [1-3] (default 1): " USER_CHOICE < /dev/tty
     else
         USER_CHOICE="1"
     fi
 
     case "$USER_CHOICE" in
         2)
-            ACTION="topbar"
-            ;;
-        3)
-            ACTION="dock"
-            ;;
-        4)
             ACTION="uninstall"
             ;;
-        5|q|Q)
+        3|q|Q)
             echo "Operation cancelled."
             exit 0
             ;;
         1|"")
-            ACTION="all"
+            ACTION="install"
             ;;
         *)
-            echo -e "${YELLOW}Invalid option. Installing both extensions by default...${RESET}"
-            ACTION="all"
+            echo -e "${YELLOW}Invalid option. Installing OhShell by default...${RESET}"
+            ACTION="install"
             ;;
     esac
 fi
 
 case "$ACTION" in
-    1|all|"")
-        install_topbar
-        install_dock
-        ;;
-    2|topbar|mytopbar|MyTopBar)
-        install_topbar
-        ;;
-    3|dock|mydock|MyDock)
-        install_dock
+    1|all|install|ohshell|OhShell|topbar|mytopbar|MyTopBar|dock|mydock|MyDock)
+        install_ohshell
         ;;
     4|uninstall|--uninstall|-u)
         uninstall_extensions
         exit 0
         ;;
     *)
-        echo "Usage: $0 [all|topbar|dock|uninstall]"
+        echo "Usage: $0 [install|uninstall]"
         echo ""
         echo "Options:"
-        echo "  1, all        Install both extensions (MyTopBar + MyDock)"
-        echo "  2, topbar     Install MyTopBar only"
-        echo "  3, dock       Install MyDock only"
-        echo "  4, uninstall  Uninstall both extensions"
+        echo "  1, install, all   Install/update OhShell (TopBar + Dock)"
+        echo "  2, uninstall      Uninstall OhShell"
         exit 1
         ;;
 esac
@@ -264,9 +264,8 @@ esac
 echo -e "${GREEN}${BOLD}=========================================================="
 echo "  Installation completed successfully!"
 echo -e "==========================================================${RESET}"
-echo "Both extensions are active in real time (NO need to log out)."
+echo "OhShell (TopBar + Dock) is installed and enabled."
 echo ""
 echo "To open preferences anytime:"
-echo "  gnome-extensions prefs $TOPBAR_UUID"
-echo "  gnome-extensions prefs $DOCK_UUID"
+echo "  gnome-extensions prefs $UUID"
 echo "=========================================================="

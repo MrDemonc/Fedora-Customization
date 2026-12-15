@@ -2,7 +2,7 @@
 
 A collection of modern, elegant, and high-performance extensions for **GNOME Shell** (compatible with GNOME 45, 46, 47, 48, 49, 50, and 51) on both **Wayland** and **X11**.
 
-This suite transforms your GNOME desktop into a fluid and intuitive workspace inspired by macOS aesthetics and workflow, providing a sleek utility-packed top bar (**MyTopBar**) and an interactive dock with a fluid wave magnification effect (**MyDock**).
+This suite transforms your GNOME desktop into a fluid and intuitive workspace inspired by macOS aesthetics and workflow, providing **OhShell**, a single extension that combines a sleek utility-packed top bar and an interactive dock with a fluid wave magnification effect.
 
 ---
 
@@ -18,9 +18,12 @@ The installer will prompt an interactive menu in your terminal so you can choose
 
 ---
 
-## 📦 Included Extensions
+## 📦 Included Extension
 
-### 1. [MyTopBar](MyTopBar/) (`MyTopBar@demonc`)
+### [OhShell](OhShell/) (`OhShell@demonc`)
+Unified extension combining the TopBar and Dock, with one preferences window containing **TopBar** and **Dock** pages.
+
+#### TopBar
 Minimalist and modern top bar with translucent acrylic glassmorphism aesthetics.
 
 - **Automatic Theme Detection**: Automatically detects system dark or light color scheme (`org.gnome.desktop.interface color-scheme`), seamlessly updating background tint, typography contrast, borders, and icons in real time.
@@ -34,7 +37,7 @@ Minimalist and modern top bar with translucent acrylic glassmorphism aesthetics.
 - **Hardware Controls**: Interactive indicators for Wi-Fi, Bluetooth, Power Profiles, and high-definition Cairo battery graphics.
 - **Floating Mode**: Optional floating top bar with rounded corners and margins.
 
-### 2. [MyDock](MyDock/) (`MyDock@demonc`)
+#### Dock
 Compact macOS-style dock with fluid wave magnification animation.
 
 - **Fluid Wave Effect**: Smooth, hardware-accelerated magnification wave as the mouse glides across apps.
@@ -75,25 +78,22 @@ cd Fedora-Extensions
 Running `./install.sh` without arguments launches an interactive selection menu:
 ```text
 What would you like to do?
-  1) Install both extensions (MyTopBar + MyDock) [Recommended]
-  2) Install MyTopBar only (Top bar)
-  3) Install MyDock only (Bottom dock)
-  4) Uninstall extensions
-  5) Exit
+  1) Install/update OhShell (TopBar + Dock) [Recommended]
+  2) Uninstall OhShell
+  3) Exit
 ```
 
 You can also pass arguments directly for automated scripts:
 ```bash
-# Install both extensions (MyTopBar + MyDock)
+# Install/update OhShell (TopBar + Dock)
+./install.sh install
+
+# Legacy aliases still work (they install OhShell too)
 ./install.sh all
-
-# Install MyTopBar only
 ./install.sh topbar
-
-# Install MyDock only
 ./install.sh dock
 
-# Uninstall both extensions
+# Uninstall OhShell (and remove old MyTopBar / MyDock installs)
 ./install.sh uninstall
 ```
 
@@ -116,7 +116,7 @@ curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/fed
 
 What it does:
 
-- **Checks the current GNOME extensions** (state and GNOME Shell compatibility), and offers to install/update `MyTopBar` + `MyDock` when they are missing.
+- **Checks the current GNOME extensions** (state and GNOME Shell compatibility), and offers to install/update `OhShell` when it is missing.
 - **Papirus-Dark icons** via `papirus-icon-theme`, with an upstream fallback and automatic `prefer-dark` color scheme.
 - **Bibata Modern Ice cursor**: modern cursor theme installed in `~/.local/share/icons` and applied system-wide.
 - **Interface scale**: reduces GNOME's text scale to `0.9` and cursor size to 22, useful on smaller or low-DPI screens. Revert with `./fedora-setup.sh scale-reset`. While the text scale is not `1.0`, the script also adds a user-level Ardia launcher that forces Chromium's scale to `1x`; this works around [Ardia #7499](https://github.com/ardia-browser/ardia/issues/7499), where Wayland pages are cropped and leave black strips on the right and bottom. The workaround is removed automatically by `scale-reset`.
@@ -157,13 +157,9 @@ The keybinding changes can be undone with `./fedora-setup.sh restore`. The first
 
 Open the graphical settings panels anytime with:
 
-- **MyTopBar Preferences**:
+- **OhShell Preferences** (two tabs: **TopBar** and **Dock**):
   ```bash
-  gnome-extensions prefs MyTopBar@demonc
-  ```
-- **MyDock Preferences**:
-  ```bash
-  gnome-extensions prefs MyDock@demonc
+  gnome-extensions prefs OhShell@demonc
   ```
 - Or simply **right-click** directly on the Top Bar or Dock background to access settings.
 
@@ -172,27 +168,24 @@ Open the graphical settings panels anytime with:
 ## 🛠️ Repository Structure
 
 ```text
-Demonc-extencions/
-├── README.md              # Main suite documentation
-├── install.sh             # Unified master installer (interactive / CLI / curl)
+Fedora-Customization/
+├── README.md              # Main documentation
+├── install.sh             # OhShell installer (interactive / CLI / curl)
 ├── fedora-setup.sh        # Fedora/GNOME personalization helper (fonts, icons, wallpaper, keybindings, shell)
 ├── wallpapers/            # Wallpaper source folder (Default.* is applied as background)
+├── User Picture/          # User avatar image
 ├── .gitignore             # Temporary files and compiled schemas exclusion
-├── MyTopBar/              # MyTopBar source code
-│   ├── extension.js       # Core top bar logic
-│   ├── prefs.js           # GTK4 / Libadwaita preferences panel
-│   ├── pointerTracker.js  # Cursor edge proximity tracker
-│   ├── stylesheet.css     # CSS styling
-│   ├── metadata.json      # Metadata and supported shell versions
-│   ├── assets/            # Vector icons and distribution logos
-│   └── schemas/           # GSettings XML schema (org.gnome.shell.extensions.mytopbar)
-└── MyDock/                # MyDock source code
-    ├── extension.js       # Core dock logic and wave physics
-    ├── prefs.js           # GTK4 / Libadwaita preferences panel
+└── OhShell/               # Unified OhShell extension source code
+    ├── extension.js       # Entry point that enables TopBar + Dock
+    ├── topBar.js          # Top bar logic (menu, notifications, tray, media, spotlight...)
+    ├── dock.js            # Dock logic and wave physics
+    ├── prefs.js           # GTK4 / Libadwaita preferences (TopBar + Dock pages)
     ├── pointerTracker.js  # Cursor edge proximity tracker
-    ├── stylesheet.css     # CSS styling
-    ├── metadata.json      # Metadata and supported shell versions
-    └── schemas/           # GSettings XML schema (org.gnome.shell.extensions.mydock)
+    ├── qr_helper.py       # Wi-Fi QR helper
+    ├── stylesheet.css     # Combined TopBar + Dock styling
+    ├── metadata.json      # Metadata (OhShell@demonc) and supported shell versions
+    ├── assets/            # Vector icons used by the TopBar
+    └── schemas/           # Unified GSettings schema (org.gnome.shell.extensions.ohshell)
 ```
 
 ---

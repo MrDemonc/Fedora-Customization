@@ -39,7 +39,7 @@ BASHRC_D="$HOME/.bashrc.d"
 FONT_DIR="$DATA_HOME/fonts/JetBrainsMonoNerdFont"
 STARSHIP_CONFIG="$CONFIG_HOME/starship.toml"
 INPUTRC="$HOME/.inputrc"
-TOPBAR_SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/schemas"
+OH_SHELL_SCHEMA_DIR="$HOME/.local/share/gnome-shell/extensions/OhShell@demonc/schemas"
 
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/JetBrainsMono.zip"
 STARSHIP_INSTALL_URL="https://starship.rs/install.sh"
@@ -58,7 +58,7 @@ FETCH_REPO_URL="https://github.com/areofyl/fetch.git"
 FETCH_CONFIG="$CONFIG_HOME/fetch/config"
 FETCH_BIN="$HOME/.local/bin/fetch"
 
-REQUIRED_EXTENSIONS=("MyTopBar@demonc" "MyDock@demonc")
+REQUIRED_EXTENSIONS=("OhShell@demonc")
 APP_VIEW_EXT_UUID="start-overlay-in-application-view@Hex_cz"
 APP_VIEW_EXT_PK=5040
 SHELL_PACKAGES=(bash-completion fzf zoxide eza bat ripgrep fd-find curl unzip fontconfig)
@@ -406,7 +406,7 @@ check_extensions() {
             printf '    curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/install.sh | bash\n'
         fi
     else
-        ok "MyTopBar and MyDock are installed."
+        ok "OhShell is installed."
     fi
 
     if [[ "$(gsettings get org.gnome.shell disable-user-extensions 2>/dev/null || echo false)" == "true" ]]; then
@@ -1041,32 +1041,22 @@ free_super_space() {
 }
 
 setup_topbar_workspace_overview() {
-    if [[ ! -d "$TOPBAR_SCHEMA_DIR" ]]; then
-        warn "MyTopBar is not installed. Run ./install.sh topbar to enable Super+Space."
+    if [[ ! -d "$OH_SHELL_SCHEMA_DIR" ]]; then
+        warn "OhShell is not installed. Run ./install.sh to enable Super+Space."
         return 1
     fi
 
     local i
     # Clear keys left by older MyTopBar versions that owned Super+number.
     for i in {1..10}; do
-        GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-            gsettings set org.gnome.shell.extensions.mytopbar "workspace-switch-$i" "[]" 2>/dev/null || true
-        GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-            gsettings set org.gnome.shell.extensions.mytopbar "workspace-move-$i" "[]" 2>/dev/null || true
+        GSETTINGS_SCHEMA_DIR="$OH_SHELL_SCHEMA_DIR" \
+            gsettings set org.gnome.shell.extensions.ohshell "workspace-switch-$i" "[]" 2>/dev/null || true
+        GSETTINGS_SCHEMA_DIR="$OH_SHELL_SCHEMA_DIR" \
+            gsettings set org.gnome.shell.extensions.ohshell "workspace-move-$i" "[]" 2>/dev/null || true
     done
 
-    GSETTINGS_SCHEMA_DIR="$TOPBAR_SCHEMA_DIR" \
-        gsettings reset org.gnome.shell.extensions.mytopbar workspace-overview 2>/dev/null || true
-
-    local topbar_metadata="$HOME/.local/share/gnome-shell/extensions/MyTopBar@demonc/metadata.json"
-    if [[ -f "$topbar_metadata" ]]; then
-        local topbar_version
-        topbar_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version", 0))' \
-            "$topbar_metadata" 2>/dev/null || echo 0)"
-        if (( topbar_version < 23 )); then
-            warn "MyTopBar $topbar_version is installed; version 23+ is required. Run ./install.sh topbar."
-        fi
-    fi
+    GSETTINGS_SCHEMA_DIR="$OH_SHELL_SCHEMA_DIR" \
+        gsettings reset org.gnome.shell.extensions.ohshell workspace-overview 2>/dev/null || true
 
     ok "Super+Space opens the workspace overview."
 }
@@ -1407,7 +1397,7 @@ Useful notes:
   - Super opens the application grid.
   - Super+Space opens the workspace overview.
   - GNOME's original dynamic workspace behavior is used.
-  - MyTopBar shows an icon + the number of workspaces in use.
+  - OhShell TopBar provides the macOS-style top bar and dock.
   - GNOME interface scale reduced to 0.9 (undo: ./fedora-setup.sh scale-reset).
   - Ardia runs with a 1x Chromium scale while GNOME text is not 1.0, so its
     web pages fill the window (upstream issue #7499).

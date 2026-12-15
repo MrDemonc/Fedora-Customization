@@ -14,7 +14,7 @@ import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -467,7 +467,17 @@ function handleAppClick(app, item) {
     }
 }
 
-export default class MacWaveDockExtension extends Extension {
+export default class OhShellDock {
+    constructor(extension) {
+        this._extension = extension;
+        this.path = extension.path;
+        this._settings = extension.getSettings();
+    }
+
+    openPreferences() {
+        this._extension.openPreferences();
+    }
+
     enable() {
         try {
             this.enableUnredirect = global.compositor.enable_unredirect;
@@ -476,7 +486,6 @@ export default class MacWaveDockExtension extends Extension {
             console.warn('[MacWaveDock] Could not disable unredirect:', e);
         }
 
-        this._settings = this.getSettings();
         this._items = [];
         this._contextMenu = null;
         this._blurEffect = null;
@@ -703,6 +712,9 @@ export default class MacWaveDockExtension extends Extension {
                 this._buildDock();
             },
             'changed::show-apps-drawer', () => {
+                this._buildDock();
+            },
+            'changed::show-user-avatar', () => {
                 this._buildDock();
             },
             'changed::show-mounts', () => {
@@ -1343,9 +1355,11 @@ export default class MacWaveDockExtension extends Extension {
         const isLightMode = this._isLightMode();
 
         // 0. User Avatar (left of the Applications launcher)
-        const userAvatarItem = this._createUserAvatarItem(baseIconSize);
-        this._dockBox.add_child(userAvatarItem);
-        this._items.push(userAvatarItem);
+        if (this._settings.get_boolean('show-user-avatar')) {
+            const userAvatarItem = this._createUserAvatarItem(baseIconSize);
+            this._dockBox.add_child(userAvatarItem);
+            this._items.push(userAvatarItem);
+        }
 
         // 1. Applications Drawer / Grid launcher (if enabled, placed at start)
         if (this._settings.get_boolean('show-apps-drawer')) {
@@ -1729,10 +1743,6 @@ export default class MacWaveDockExtension extends Extension {
         this._menuManager.addMenu(menu);
         Main.uiGroup.add_child(menu.actor);
 
-        const header = new PopupMenu.PopupMenuItem(_('Mac Wave Dock'), { reactive: false });
-        menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
         const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración'));
         prefsItem.connect('activate', () => this._openPreferencesWindow());
         menu.addMenuItem(prefsItem);
@@ -1756,7 +1766,7 @@ export default class MacWaveDockExtension extends Extension {
         try {
             this.openPreferences();
         } catch (e) {
-            GLib.spawn_command_line_async('gnome-extensions prefs MyDock@demonc');
+            GLib.spawn_command_line_async('gnome-extensions prefs OhShell@demonc');
         }
     }
 

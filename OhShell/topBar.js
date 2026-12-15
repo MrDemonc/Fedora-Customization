@@ -32,7 +32,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
-import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { PointerTracker } from './pointerTracker.js';
 import Gvc from 'gi://Gvc';
 import { getMixerControl } from 'resource:///org/gnome/shell/ui/status/volume.js';
@@ -61,9 +61,18 @@ const SNI_WATCHER_XML = `
   </interface>
 </node>`;
 
-export default class WaveTopBarExtension extends Extension {
+export default class OhShellTopBar {
+    constructor(extension) {
+        this._extension = extension;
+        this.path = extension.path;
+        this._settings = extension.getSettings();
+    }
+
+    openPreferences() {
+        this._extension.openPreferences();
+    }
+
     enable() {
-        this._settings = this.getSettings();
         this._systemActions = new SystemActions.getDefault();
 
         // Prevent unredirect of fullscreen windows so overlay top bar always renders
@@ -3038,7 +3047,7 @@ export default class WaveTopBarExtension extends Extension {
                     'org.gnome.SessionManager',
                     'Inhibit',
                     new GLib.Variant('(susu)', [
-                        'MyTopBar@demonc',
+                        'OhShell@demonc',
                         0,
                         _('Caffeine: evitar que el equipo se suspenda o entre en reposo'),
                         12,
@@ -6218,19 +6227,9 @@ export default class WaveTopBarExtension extends Extension {
         const menu = new PopupMenu.PopupMenu(this._contextAnchor, 0.5, St.Side.TOP);
         this._contextMenu = menu;
 
-        const header = new PopupMenu.PopupMenuItem(_('Wave Top Bar'), { reactive: false });
-        menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración de MyTopBar...'));
+        const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración'));
         prefsItem.connect('activate', () => this._openPreferences());
         menu.addMenuItem(prefsItem);
-
-        const sysSettingsItem = new PopupMenu.PopupMenuItem(_('Configuración del Sistema...'));
-        sysSettingsItem.connect('activate', () => {
-            GLib.spawn_command_line_async('gnome-control-center');
-        });
-        menu.addMenuItem(sysSettingsItem);
 
         menu.connect('destroy', () => {
             if (this._contextMenu === menu)
@@ -6248,7 +6247,7 @@ export default class WaveTopBarExtension extends Extension {
         try {
             this.openPreferences();
         } catch (e) {
-            GLib.spawn_command_line_async('gnome-extensions prefs MyTopBar@demonc');
+            GLib.spawn_command_line_async('gnome-extensions prefs OhShell@demonc');
         }
     }
 

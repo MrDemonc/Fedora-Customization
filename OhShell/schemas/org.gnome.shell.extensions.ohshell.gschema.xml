@@ -1,0 +1,255 @@
+<?xml version="1.0" ?>
+<schemalist gettext-domain="ohshell">
+  <schema id="org.gnome.shell.extensions.ohshell" path="/org/gnome/shell/extensions/ohshell/">
+    <key name="bar-height" type="i">
+      <default>26</default>
+      <summary>Bar Height</summary>
+      <description>Height of the top bar in pixels.</description>
+    </key>
+    <key name="floating-bar" type="b">
+      <default>false</default>
+      <summary>Floating Bar</summary>
+      <description>Make the top bar floating with rounded corners and margins.</description>
+    </key>
+    <key name="bar-blur" type="b">
+      <default>true</default>
+      <summary>Enable Background Blur</summary>
+      <description>Apply background blur effect to the top bar.</description>
+    </key>
+    <key name="bar-blur-radius" type="i">
+      <default>28</default>
+      <summary>Blur Radius</summary>
+      <description>Radius for the background blur effect.</description>
+    </key>
+    <key name="autohide-in-fullscreen-or-maximized" type="b">
+      <default>true</default>
+      <summary>Auto-hide with fullscreen or maximized windows</summary>
+      <description>Automatically hide the top bar when a window is maximized or fullscreen, revealing it on mouse hover at the top edge.</description>
+    </key>
+    <key name="show-system-menu" type="b">
+      <default>true</default>
+      <summary>Show System Menu</summary>
+      <description>Show Fedora logo button on the left with shutdown/settings options.</description>
+    </key>
+    <key name="show-active-app" type="b">
+      <default>true</default>
+      <summary>Show Active App</summary>
+      <description>Show the name of the active application.</description>
+    </key>
+    <key name="show-clock" type="b">
+      <default>true</default>
+      <summary>Show Clock and Date</summary>
+      <description>Show clock in the right corner with calendar integration.</description>
+    </key>
+    <key name="clock-format" type="s">
+      <default>'%a %d %b  %H:%M'</default>
+      <summary>Clock Format</summary>
+      <description>Strftime format for the top bar clock.</description>
+    </key>
+    <key name="show-spotlight" type="b">
+      <default>true</default>
+      <summary>Show Spotlight Search</summary>
+      <description>Show search icon to trigger file and app search.</description>
+    </key>
+    <key name="show-wifi" type="b">
+      <default>true</default>
+      <summary>Show Wi-Fi Indicator</summary>
+      <description>Show Wi-Fi status indicator and quick access.</description>
+    </key>
+    <key name="show-bluetooth" type="b">
+      <default>true</default>
+      <summary>Show Bluetooth Indicator</summary>
+      <description>Show Bluetooth status indicator and quick access.</description>
+    </key>
+    <key name="show-volume" type="b">
+      <default>true</default>
+      <summary>Show Volume Indicator</summary>
+      <description>Show volume status indicator and quick access menu.</description>
+    </key>
+    <key name="show-battery" type="b">
+      <default>true</default>
+      <summary>Show Battery with Percentage</summary>
+      <description>Show battery icon and percentage.</description>
+    </key>
+    <key name="show-notifications" type="b">
+      <default>true</default>
+      <summary>Show Notification Center</summary>
+      <description>Show notifications inside the date and time menu.</description>
+    </key>
+    <key name="show-control-center" type="b">
+      <default>true</default>
+      <summary>Show Control Center</summary>
+      <description>Show sliders icon to trigger GNOME Quick Settings.</description>
+    </key>
+    <key name="show-settings-btn" type="b">
+      <default>true</default>
+      <summary>Show Settings Button</summary>
+      <description>Show gear icon to open Wave Top Bar preferences.</description>
+    </key>
+    <key name="bar-opacity" type="i">
+      <default>65</default>
+      <summary>Bar Background Opacity</summary>
+      <description>Opacity percentage (0 to 100) of the top bar background.</description>
+    </key>
+    <key name="bar-color" type="s">
+      <default>'auto'</default>
+      <summary>Bar Theme Color</summary>
+      <description>Theme: 'auto', 'dark', 'light', 'black', or 'custom'.</description>
+    </key>
+    <key name="bar-custom-color" type="s">
+      <default>'#18181c'</default>
+      <summary>Custom Bar Color</summary>
+      <description>Hex color code when bar-color is custom.</description>
+    </key>
+    <key name="workspace-overview" type="as">
+      <default>['&lt;Super&gt;space']</default>
+      <summary>Open workspace overview</summary>
+      <description>Open GNOME's workspace view directly, bypassing the application-grid overlay behavior.</description>
+    </key>
+    <key name="icon-size" type="i">
+      <default>40</default>
+      <summary>Base Icon Size</summary>
+      <description>Base size in pixels for dock icons (compact macOS style).</description>
+    </key>
+    <key name="magnification-scale" type="d">
+      <default>1.45</default>
+      <summary>Wave Magnification Scale</summary>
+      <description>Maximum zoom factor when hovering over an icon (1.1 to 2.0).</description>
+    </key>
+    <key name="wave-radius" type="i">
+      <default>130</default>
+      <summary>Wave Effect Radius</summary>
+      <description>Distance in pixels around cursor for the wave effect to spread.</description>
+    </key>
+    <key name="hide-overview-dash" type="b">
+      <default>true</default>
+      <summary>Replace GNOME Overview Dash</summary>
+      <description>Hide the native GNOME dash in overview so this dock takes its place.</description>
+    </key>
+    <key name="autohide-in-fullscreen" type="b">
+      <default>true</default>
+      <summary>Auto-hide on Fullscreen or Maximized</summary>
+      <description>Automatically hide the dock when a fullscreen or maximized window is active and reveal it when hovering over the dock area.</description>
+    </key>
+    <key name="show-trash" type="b">
+      <default>true</default>
+      <summary>Show Trash Can</summary>
+      <description>Display the Trash bin icon at the end of the dock.</description>
+    </key>
+    <key name="show-running" type="b">
+      <default>true</default>
+      <summary>Show Running Apps</summary>
+      <description>Show currently running applications in the dock even if not pinned.</description>
+    </key>
+    <key name="show-apps-drawer" type="b">
+      <default>true</default>
+      <summary>Show Applications Drawer</summary>
+      <description>Show the Applications grid launcher button in the dock.</description>
+    </key>
+    <key name="show-mounts" type="b">
+      <default>true</default>
+      <summary>Show Mounted Volumes</summary>
+      <description>Show mounted disks, USB drives and removable devices in the dock.</description>
+    </key>
+    <key name="dock-bottom-margin" type="i">
+      <default>8</default>
+      <summary>Dock Bottom Margin</summary>
+      <description>Distance in pixels from the bottom edge of the screen.</description>
+    </key>
+    <key name="dock-padding" type="i">
+      <default>6</default>
+      <summary>Dock Inner Padding</summary>
+      <description>Padding in pixels between icons and dock edges.</description>
+    </key>
+    <key name="dock-border-radius" type="i">
+      <default>20</default>
+      <summary>Dock Border Radius</summary>
+      <description>Corner curvature radius in pixels for the dock background.</description>
+    </key>
+    <key name="dock-blur" type="b">
+      <default>false</default>
+      <summary>Enable Dock Blur</summary>
+      <description>Apply background blur effect behind the dock container.</description>
+    </key>
+    <key name="dock-blur-radius" type="i">
+      <default>24</default>
+      <summary>Dock Blur Radius</summary>
+      <description>Radius for the background blur effect.</description>
+    </key>
+    <key name="dock-color" type="s">
+      <default>'auto'</default>
+      <summary>Dock Theme Color</summary>
+      <description>Color style: 'auto', 'dark', 'light', 'black', or 'custom'.</description>
+    </key>
+    <key name="dock-opacity" type="i">
+      <default>78</default>
+      <summary>Dock Background Opacity</summary>
+      <description>Opacity percentage (0 to 100) of the dock background.</description>
+    </key>
+    <key name="dock-border-opacity" type="i">
+      <default>20</default>
+      <summary>Dock Border Opacity</summary>
+      <description>Opacity percentage (0 to 100) of the dock border highlight.</description>
+    </key>
+    <key name="dock-custom-color" type="s">
+      <default>'#18181c'</default>
+      <summary>Custom Dock Color</summary>
+      <description>Hex color code when dock-color is custom.</description>
+    </key>
+    <key name="show-user-avatar" type="b">
+      <default>true</default>
+      <summary>Show User Avatar in Dock</summary>
+      <description>Show or hide the circular user avatar to the left of the applications launcher.</description>
+    </key>
+    <key name="widget-system-monitor" type="b">
+      <default>true</default>
+      <summary>System Monitor Desktop Widget</summary>
+      <description>Show the desktop widget with CPU, GPU, RAM and disk usage.</description>
+    </key>
+    <key name="widget-calendar" type="b">
+      <default>true</default>
+      <summary>Calendar Desktop Widget</summary>
+      <description>Show the monthly calendar widget on the desktop.</description>
+    </key>
+    <key name="widget-weather" type="b">
+      <default>true</default>
+      <summary>Weather Desktop Widget</summary>
+      <description>Show the current weather widget on the desktop.</description>
+    </key>
+    <key name="widget-positions" type="s">
+      <default>'{}'</default>
+      <summary>Desktop Widget Positions</summary>
+      <description>JSON object storing the saved desktop positions of each widget.</description>
+    </key>
+    <key name="widget-transparency" type="b">
+      <default>true</default>
+      <summary>Widget Transparency</summary>
+      <description>Use translucent glass-style widget backgrounds. Disable for a solid background.</description>
+    </key>
+    <key name="widget-images" type="b">
+      <default>true</default>
+      <summary>Image Desktop Widget</summary>
+      <description>Show the desktop widget with one or more images and automatic slideshow.</description>
+    </key>
+    <key name="widget-image-paths" type="as">
+      <default>[]</default>
+      <summary>Image Widget Files</summary>
+      <description>List of image file URIs shown by the image widget.</description>
+    </key>
+    <key name="widget-image-interval" type="i">
+      <default>10</default>
+      <summary>Image Slideshow Interval</summary>
+      <description>Seconds between automatic image changes when more than one image is selected.</description>
+    </key>
+    <key name="widget-image-width" type="i">
+      <default>248</default>
+      <summary>Image Widget Width</summary>
+      <description>Width in pixels of the image widget.</description>
+    </key>
+    <key name="widget-image-height" type="i">
+      <default>160</default>
+      <summary>Image Widget Height</summary>
+      <description>Height in pixels of the image widget.</description>
+    </key>
+  </schema>
+</schemalist>

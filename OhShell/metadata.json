@@ -1,0 +1,18 @@
+{
+  "name": "OhShell",
+  "description": "Unified macOS-inspired shell extension: modern top bar with notification center, tray, media and hardware controls, plus a fluid wave-magnification dock.",
+  "uuid": "OhShell@demonc",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.ohshell",
+  "gettext-domain": "ohshell",
+  "url": "https://github.com/MrDemonc/Fedora-Extensions",
+  "version": 1
+}

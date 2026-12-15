@@ -50,7 +50,7 @@ def generate_via_libqrencode(text):
                     f'  <path d="{path_d}" fill="#161618"/>\n'
                     f'</svg>'
                 )
-                svg_path = '/tmp/mytopbar_wifi_qr.svg'
+                svg_path = '/tmp/ohshell_wifi_qr.svg'
                 try:
                     with open(svg_path, 'w', encoding='utf-8') as f:
                         f.write(svg)

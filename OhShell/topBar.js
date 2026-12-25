@@ -32,7 +32,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
-import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { PointerTracker } from './pointerTracker.js';
 import Gvc from 'gi://Gvc';
 import { getMixerControl } from 'resource:///org/gnome/shell/ui/status/volume.js';
@@ -61,9 +61,19 @@ const SNI_WATCHER_XML = `
   </interface>
 </node>`;
 
-export default class WaveTopBarExtension extends Extension {
+export default class OhShellTopBar {
+    constructor(extension) {
+        this._extension = extension;
+        this.path = extension.path;
+        this._settings = extension.getSettings();
+    }
+
+    openPreferences() {
+        this._extension.openPreferences();
+    }
+
     enable() {
-        this._settings = this.getSettings();
+        this._isEnabled = true;
         this._systemActions = new SystemActions.getDefault();
 
         // Prevent unredirect of fullscreen windows so overlay top bar always renders
@@ -114,6 +124,7 @@ export default class WaveTopBarExtension extends Extension {
         this._trayCollapseTimerId = 0;
         this._caffeineCookie = null;
         this._caffeineActive = false;
+        this._caffeineRestoreTimeoutId = 0;
         this._sniWatcherNameId = 0;
         this._sniWatcherObjectId = 0;
         this._sniConnection = null;
@@ -238,6 +249,12 @@ export default class WaveTopBarExtension extends Extension {
 
         // Setup tray (Caffeine + background apps)
         this._setupTray();
+
+        // Restore persisted Caffeine state (survives logout, reboot and reloads)
+        this._caffeineRestoreTimeoutId = 0;
+        this._setupCaffeineWatcher();
+        if (this._settings.get_boolean('caffeine-enabled'))
+            this._restoreCaffeine();
 
         // Window focus, app tracker and workspace listeners
         global.display.connectObject(
@@ -823,6 +840,7 @@ export default class WaveTopBarExtension extends Extension {
             this._nmClient.connectObject(
                 'notify::wireless-enabled', () => this._updateNetwork(),
                 'notify::connectivity', () => this._updateNetwork(),
+                'notify::active-connections', () => this._updateNetwork(),
                 this
             );
         } catch (e) {
@@ -880,9 +898,19 @@ export default class WaveTopBarExtension extends Extension {
         if (!this._wifiIcon || !this._nmClient)
             return;
 
+        if (this._ethernetRefresh)
+            this._ethernetRefresh();
+
         const isWireless = this._nmClient.wireless_enabled;
         const connectivity = this._nmClient.connectivity;
         const isConnected = connectivity === NM.ConnectivityState.FULL || connectivity === NM.ConnectivityState.LIMITED;
+
+        // A connected Ethernet device takes priority for the indicator icon.
+        const wiredInfo = this._getActiveWiredInfo();
+        if (wiredInfo && wiredInfo.connected) {
+            this._wifiIcon.icon_name = 'network-wired-symbolic';
+            return;
+        }
 
         if (isConnected) {
             const info = this._getActiveWifiInfo();
@@ -949,6 +977,205 @@ export default class WaveTopBarExtension extends Extension {
         const activeConn = dev.get_active_connection();
         const uuid = activeConn ? activeConn.get_uuid() : null;
         return { dev, ap, ssid, bitrate, freq, band, strength, iface, uuid };
+    }
+
+    _getWiredDevice() {
+        if (!this._nmClient) return null;
+        for (const dev of this._nmClient.get_devices()) {
+            if (dev.get_device_type() === NM.DeviceType.ETHERNET)
+                return dev;
+        }
+        return null;
+    }
+
+    _getActiveWiredInfo() {
+        const dev = this._getWiredDevice();
+        if (!dev) return null;
+
+        const connected = dev.get_state() === NM.DeviceState.ACTIVATED;
+        const activeConn = dev.get_active_connection();
+        const info = {
+            dev,
+            connected,
+            name: activeConn ? activeConn.get_id() : '',
+            iface: dev.get_iface() || '',
+            speed: dev.get_speed() || 0,
+            hwAddress: dev.get_hw_address() || '',
+            ip4: '',
+            gateway: '',
+            dns: [],
+        };
+
+        try {
+            const ip4cfg = dev.get_ip4_config();
+            if (ip4cfg) {
+                const addrs = ip4cfg.get_addresses() || [];
+                if (addrs.length > 0)
+                    info.ip4 = addrs[0].get_address() || '';
+                info.gateway = ip4cfg.get_gateway() || '';
+                info.dns = (ip4cfg.get_nameservers() || []).slice(0, 3);
+            }
+        } catch (e) {
+            // ignore missing IPv4 configuration
+        }
+
+        return info;
+    }
+
+    _formatLinkSpeed(mbps) {
+        if (!mbps || mbps <= 0)
+            return '';
+        if (mbps >= 1000) {
+            const gbps = mbps / 1000;
+            return `${Number.isInteger(gbps) ? gbps : gbps.toFixed(1)} Gb/s`;
+        }
+        return `${mbps} Mb/s`;
+    }
+
+    _getEthernetStateLabel(dev) {
+        if (!dev)
+            return _('No disponible');
+
+        const state = dev.get_state();
+        if (state === NM.DeviceState.ACTIVATED)
+            return _('Conectado');
+        if (state === NM.DeviceState.PREPARE
+            || state === NM.DeviceState.CONFIG
+            || state === NM.DeviceState.NEED_AUTH
+            || state === NM.DeviceState.IP_CONFIG
+            || state === NM.DeviceState.IP_CHECK)
+            return _('Conectando...');
+        if (state === NM.DeviceState.SECONDARIES)
+            return _('Comprobando conexión...');
+        if (state === NM.DeviceState.DEACTIVATING)
+            return _('Desconectando...');
+        if (state === NM.DeviceState.DISCONNECTED)
+            return _('Desconectado');
+        if (state === NM.DeviceState.UNAVAILABLE)
+            return _('Cable desconectado');
+        if (state === NM.DeviceState.UNMANAGED)
+            return _('No gestionado');
+        if (state === NM.DeviceState.FAILED)
+            return _('Error de conexión');
+        return _('Estado desconocido');
+    }
+
+    _loadWiredProfiles(container, menu, onChanged) {
+        container.destroy_all_children();
+
+        container.add_child(new St.Label({
+            text: _('Cargando perfiles cableados...'),
+            style_class: 'wave-wifi-item-rate',
+            style: 'padding: 6px;',
+        }));
+
+        this._runCommandAsync(['nmcli', '-t', '-f', 'NAME,TYPE,UUID', 'connection', 'show'], (stdout) => {
+            if (this._wifiMenu !== menu || !container.get_parent())
+                return;
+
+            container.destroy_all_children();
+
+            const profiles = [];
+            for (const line of (stdout || '').split('\n')) {
+                if (!line.trim()) continue;
+                const parts = line.split(':');
+                if (parts.length >= 3 && parts[1] === '802-3-ethernet')
+                    profiles.push({ name: parts[0], uuid: parts[2] });
+            }
+
+            if (profiles.length === 0) {
+                container.add_child(new St.Label({
+                    text: _('No hay perfiles cableados guardados'),
+                    style_class: 'wave-wifi-item-rate',
+                    style: 'padding: 6px;',
+                }));
+                return;
+            }
+
+            const activeInfo = this._getActiveWiredInfo();
+
+            for (const conn of profiles) {
+                const row = new St.BoxLayout({
+                    x_expand: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    style: 'padding: 4px 6px; spacing: 8px;',
+                });
+
+                row.add_child(new St.Icon({
+                    icon_name: 'network-wired-symbolic',
+                    icon_size: 13,
+                    style_class: 'wave-topbar-icon',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+
+                const nameLabel = new St.Label({
+                    text: conn.name,
+                    style_class: 'wave-wifi-item-name',
+                    x_expand: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                row.add_child(nameLabel);
+
+                const isActive = Boolean(activeInfo && activeInfo.connected && activeInfo.name === conn.name);
+                if (isActive) {
+                    row.add_child(new St.Icon({
+                        icon_name: 'emblem-ok-symbolic',
+                        icon_size: 13,
+                        style_class: 'wave-topbar-icon',
+                        y_align: Clutter.ActorAlign.CENTER,
+                    }));
+                }
+
+                const upBtn = new St.Button({
+                    style_class: 'wave-wifi-icon-btn',
+                    can_focus: true,
+                    track_hover: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                    visible: !isActive,
+                });
+                upBtn.set_child(new St.Icon({
+                    icon_name: 'media-playback-start-symbolic',
+                    icon_size: 12,
+                    style_class: 'wave-topbar-icon',
+                }));
+                upBtn.connect('clicked', () => {
+                    upBtn.reactive = false;
+                    this._runCommandAsync(['nmcli', 'connection', 'up', 'uuid', conn.uuid], () => {
+                        upBtn.reactive = true;
+                        this._updateNetwork();
+                        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1200, () => {
+                            if (this._wifiMenu === menu)
+                                onChanged();
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    });
+                });
+                row.add_child(upBtn);
+
+                const delBtn = new St.Button({
+                    style_class: 'wave-wifi-icon-btn',
+                    can_focus: true,
+                    track_hover: true,
+                    y_align: Clutter.ActorAlign.CENTER,
+                });
+                delBtn.set_child(new St.Icon({
+                    icon_name: 'user-trash-symbolic',
+                    fallback_icon_name: 'edit-delete-symbolic',
+                    icon_size: 13,
+                    style_class: 'wave-topbar-icon',
+                }));
+                delBtn.connect('clicked', () => {
+                    delBtn.reactive = false;
+                    this._runCommandAsync(['nmcli', 'connection', 'delete', 'uuid', conn.uuid], () => {
+                        this._updateNetwork();
+                        onChanged();
+                    });
+                });
+                row.add_child(delBtn);
+
+                container.add_child(row);
+            }
+        });
     }
 
     _getSignalIconName(signal) {
@@ -1632,7 +1859,280 @@ export default class WaveTopBarExtension extends Extension {
             }
         };
 
-        // 6. Network Settings (always at bottom)
+        // 7. Ethernet Section (independent from the Wi-Fi toggle)
+        const showEthernet = this._settings.get_boolean('show-ethernet');
+
+        const ethSeparator = new PopupMenu.PopupSeparatorMenuItem();
+        ethSeparator.actor.visible = showEthernet;
+        menu.addMenuItem(ethSeparator);
+
+        const ethHeaderItem = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false });
+        ethHeaderItem.actor.visible = showEthernet;
+        const ethHeaderBox = new St.BoxLayout({ x_expand: true, y_align: Clutter.ActorAlign.CENTER });
+
+        const ethTitle = new St.Label({
+            text: _('ETHERNET'),
+            style_class: 'wave-wifi-section-title',
+            x_expand: true,
+        });
+        ethHeaderBox.add_child(ethTitle);
+
+        const ethSettingsBtn = new St.Button({
+            style_class: 'wave-wifi-btn-compact',
+            can_focus: true,
+            track_hover: true,
+        });
+        ethSettingsBtn.set_child(new St.Icon({
+            icon_name: 'emblem-system-symbolic',
+            icon_size: 12,
+            style_class: 'wave-topbar-icon',
+        }));
+        ethSettingsBtn.connect('clicked', () => {
+            GLib.spawn_command_line_async('gnome-control-center network');
+        });
+        ethHeaderBox.add_child(ethSettingsBtn);
+        ethHeaderItem.add_child(ethHeaderBox);
+        menu.addMenuItem(ethHeaderItem);
+
+        const ethBodyItem = new PopupMenu.PopupBaseMenuItem({ reactive: false, can_focus: false });
+        ethBodyItem.actor.visible = showEthernet;
+        const ethBodyBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            style: 'spacing: 6px;',
+        });
+        ethBodyItem.add_child(ethBodyBox);
+        menu.addMenuItem(ethBodyItem);
+
+        let ethDetailsOpen = false;
+        let ethProfilesOpen = false;
+        let ethLastSignature = '';
+
+        const addEthInfoRow = (container, label, value) => {
+            const row = new St.BoxLayout({
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 8px; padding: 1px 2px;',
+            });
+            row.add_child(new St.Label({
+                text: label,
+                style_class: 'wave-wifi-item-rate',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+            const val = new St.Label({
+                text: value,
+                style_class: 'wave-wifi-item-name',
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                x_align: Clutter.ActorAlign.END,
+            });
+            val.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            row.add_child(val);
+            container.add_child(row);
+        };
+
+        const refreshEthernet = (force = false) => {
+            if (this._wifiMenu !== menu)
+                return;
+
+            const enabled = this._settings.get_boolean('show-ethernet');
+            ethSeparator.actor.visible = enabled;
+            ethHeaderItem.actor.visible = enabled;
+            ethBodyItem.actor.visible = enabled;
+            if (!enabled) {
+                ethLastSignature = '';
+                return;
+            }
+
+            const info = this._getActiveWiredInfo();
+            const dev = info ? info.dev : null;
+            const stateLabel = this._getEthernetStateLabel(dev);
+            const signature = [
+                dev ? dev.get_iface() : 'none',
+                dev ? dev.get_state() : -1,
+                info ? info.name : '',
+                info ? info.ip4 : '',
+                info ? info.gateway : '',
+                info ? info.dns.join(',') : '',
+                info ? info.speed : 0,
+                info ? info.hwAddress : '',
+                ethDetailsOpen ? '1' : '0',
+                ethProfilesOpen ? '1' : '0',
+            ].join('|');
+
+            if (!force && signature === ethLastSignature)
+                return;
+            ethLastSignature = signature;
+
+            ethBodyBox.destroy_all_children();
+
+            if (!dev) {
+                ethBodyBox.add_child(new St.Label({
+                    text: _('No se detectó ningún adaptador Ethernet'),
+                    style_class: 'wave-wifi-item-rate',
+                    style: 'padding: 4px 2px;',
+                }));
+                return;
+            }
+
+            // Status row
+            const statusRow = new St.BoxLayout({
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 8px;',
+            });
+            statusRow.add_child(new St.Icon({
+                icon_name: info.connected ? 'network-wired-symbolic' : 'network-wired-disconnected-symbolic',
+                fallback_icon_name: 'network-offline-symbolic',
+                icon_size: 14,
+                style_class: 'wave-topbar-icon',
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+
+            const statusBox = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            statusBox.add_child(new St.Label({
+                text: info.connected && info.name
+                    ? info.name
+                    : _('Ethernet (%s)').format(info.iface || '—'),
+                style_class: 'wave-wifi-item-name',
+            }));
+            statusBox.add_child(new St.Label({
+                text: info.connected && info.ip4 ? `${stateLabel} · ${info.ip4}` : stateLabel,
+                style_class: 'wave-wifi-item-rate',
+            }));
+            statusRow.add_child(statusBox);
+
+            if (info.connected) {
+                statusRow.add_child(new St.Icon({
+                    icon_name: 'emblem-ok-symbolic',
+                    icon_size: 14,
+                    style_class: 'wave-topbar-icon wave-wifi-item-active-icon',
+                    y_align: Clutter.ActorAlign.CENTER,
+                }));
+            }
+            ethBodyBox.add_child(statusRow);
+
+            // Action buttons
+            const devState = dev.get_state();
+            const isBusy = devState === NM.DeviceState.PREPARE
+                || devState === NM.DeviceState.CONFIG
+                || devState === NM.DeviceState.NEED_AUTH
+                || devState === NM.DeviceState.IP_CONFIG
+                || devState === NM.DeviceState.IP_CHECK
+                || devState === NM.DeviceState.SECONDARIES
+                || devState === NM.DeviceState.DEACTIVATING;
+
+            const actionsRow = new St.BoxLayout({
+                x_expand: true,
+                y_align: Clutter.ActorAlign.CENTER,
+                style: 'spacing: 6px;',
+            });
+
+            const toggleBtn = new St.Button({
+                label: info.connected
+                    ? _('Desconectar')
+                    : (isBusy ? _('Conectando...') : _('Conectar')),
+                style_class: 'wave-wifi-btn-primary',
+                can_focus: true,
+                track_hover: true,
+                reactive: !isBusy,
+            });
+            toggleBtn.connect('clicked', () => {
+                toggleBtn.reactive = false;
+                toggleBtn.label = info.connected ? _('Desconectando...') : _('Conectando...');
+                const argv = info.connected
+                    ? ['nmcli', 'device', 'disconnect', info.iface]
+                    : ['nmcli', 'device', 'connect', info.iface];
+                this._runCommandAsync(argv, () => {
+                    this._updateNetwork();
+                    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+                        if (this._wifiMenu === menu)
+                            refreshEthernet(true);
+                        return GLib.SOURCE_REMOVE;
+                    });
+                });
+            });
+            actionsRow.add_child(toggleBtn);
+
+            const detailsBtn = new St.Button({
+                label: ethDetailsOpen ? _('Ocultar detalles') : _('Detalles'),
+                style_class: 'wave-wifi-btn-compact',
+                can_focus: true,
+                track_hover: true,
+            });
+            detailsBtn.connect('clicked', () => {
+                ethDetailsOpen = !ethDetailsOpen;
+                refreshEthernet(true);
+            });
+            actionsRow.add_child(detailsBtn);
+
+            const profilesBtn = new St.Button({
+                label: ethProfilesOpen ? _('Ocultar perfiles') : _('Perfiles...'),
+                style_class: 'wave-wifi-btn-compact',
+                can_focus: true,
+                track_hover: true,
+            });
+            profilesBtn.connect('clicked', () => {
+                ethProfilesOpen = !ethProfilesOpen;
+                refreshEthernet(true);
+            });
+            actionsRow.add_child(profilesBtn);
+            ethBodyBox.add_child(actionsRow);
+
+            // Details drawer
+            if (ethDetailsOpen) {
+                const detailsCard = new St.BoxLayout({
+                    orientation: Clutter.Orientation.VERTICAL,
+                    x_expand: true,
+                    style_class: 'wave-wifi-inline-card',
+                    style: 'spacing: 3px;',
+                });
+                addEthInfoRow(detailsCard, _('Interfaz'), info.iface || '—');
+                if (info.connected) {
+                    addEthInfoRow(detailsCard, _('Perfil'), info.name || '—');
+                    addEthInfoRow(detailsCard, _('Dirección IP'), info.ip4 || '—');
+                    addEthInfoRow(detailsCard, _('Puerta de enlace'), info.gateway || '—');
+                    addEthInfoRow(detailsCard, _('DNS'), info.dns.length ? info.dns.join(', ') : '—');
+                    addEthInfoRow(detailsCard, _('Velocidad'), this._formatLinkSpeed(info.speed) || '—');
+                }
+                addEthInfoRow(detailsCard, _('Dirección MAC'), info.hwAddress || '—');
+                ethBodyBox.add_child(detailsCard);
+            }
+
+            // Saved wired profiles drawer
+            if (ethProfilesOpen) {
+                const profilesCard = new St.BoxLayout({
+                    orientation: Clutter.Orientation.VERTICAL,
+                    x_expand: true,
+                    style_class: 'wave-wifi-inline-card',
+                    style: 'spacing: 4px;',
+                });
+                ethBodyBox.add_child(profilesCard);
+                this._loadWiredProfiles(profilesCard, menu, () => refreshEthernet(true));
+            }
+        };
+
+        this._ethernetRefresh = () => refreshEthernet(true);
+        refreshEthernet(true);
+
+        if (showEthernet) {
+            if (this._ethRefreshTimerId)
+                GLib.source_remove(this._ethRefreshTimerId);
+            this._ethRefreshTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2500, () => {
+                if (this._wifiMenu !== menu || !menu.isOpen) {
+                    this._ethRefreshTimerId = 0;
+                    return GLib.SOURCE_REMOVE;
+                }
+                refreshEthernet();
+                return GLib.SOURCE_CONTINUE;
+            });
+        }
+
+        // 8. Network Settings (always at bottom)
         const settingsSep = new PopupMenu.PopupSeparatorMenuItem();
         menu.addMenuItem(settingsSep);
 
@@ -1680,8 +2180,14 @@ export default class WaveTopBarExtension extends Extension {
                 GLib.source_remove(this._wifiThroughputTimerId);
                 this._wifiThroughputTimerId = 0;
             }
-            if (this._wifiMenu === menu)
+            if (this._ethRefreshTimerId) {
+                GLib.source_remove(this._ethRefreshTimerId);
+                this._ethRefreshTimerId = 0;
+            }
+            if (this._wifiMenu === menu) {
                 this._wifiMenu = null;
+                this._ethernetRefresh = null;
+            }
         });
 
         this._registerMenu(menu);
@@ -3026,7 +3532,82 @@ export default class WaveTopBarExtension extends Extension {
         return result;
     }
 
-    _setCaffeine(active) {
+    _setupCaffeineWatcher() {
+        this._teardownCaffeineWatcher();
+        try {
+            const connection = Gio.DBus.session;
+            if (!connection)
+                return;
+            this._caffeineInhibitorSignalId = connection.signal_subscribe(
+                'org.gnome.SessionManager',
+                'org.gnome.SessionManager',
+                'InhibitorRemoved',
+                '/org/gnome/SessionManager',
+                null,
+                Gio.DBusSignalFlags.NONE,
+                (conn, sender, objectPath, interfaceName, signalName, params) => {
+                    try {
+                        const [cookie] = params.deepUnpack();
+                        if (this._caffeineCookie === null || cookie !== this._caffeineCookie)
+                            return;
+                        this._caffeineCookie = null;
+                        this._caffeineActive = false;
+                        this._updateTrayCaffeineButton();
+                        if (this._isEnabled && this._settings?.get_boolean('caffeine-enabled'))
+                            this._restoreCaffeine();
+                    } catch (e) {
+                        // ignore signal handling errors
+                    }
+                }
+            );
+        } catch (e) {
+            // ignore D-Bus errors
+        }
+    }
+
+    _teardownCaffeineWatcher() {
+        if (this._caffeineInhibitorSignalId) {
+            try {
+                Gio.DBus.session.signal_unsubscribe(this._caffeineInhibitorSignalId);
+            } catch (e) {
+                // ignore
+            }
+            this._caffeineInhibitorSignalId = 0;
+        }
+    }
+
+    _restoreCaffeine(attempt = 0) {
+        if (!this._settings || !this._settings.get_boolean('caffeine-enabled'))
+            return;
+
+        if (this._caffeineActive)
+            return;
+
+        // Restore without touching the persisted preference: a failed Inhibit
+        // (e.g. SessionManager not ready right after login) must not erase it.
+        if (this._setCaffeine(true, false))
+            return;
+
+        // Retry with increasing delays until SessionManager is available.
+        if (attempt >= 6)
+            return;
+
+        if (this._caffeineRestoreTimeoutId) {
+            GLib.source_remove(this._caffeineRestoreTimeoutId);
+            this._caffeineRestoreTimeoutId = 0;
+        }
+        this._caffeineRestoreTimeoutId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            1000 * (attempt + 1),
+            () => {
+                this._caffeineRestoreTimeoutId = 0;
+                this._restoreCaffeine(attempt + 1);
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    _setCaffeine(active, persist = true) {
         if (active === this._caffeineActive)
             return true;
 
@@ -3038,7 +3619,7 @@ export default class WaveTopBarExtension extends Extension {
                     'org.gnome.SessionManager',
                     'Inhibit',
                     new GLib.Variant('(susu)', [
-                        'MyTopBar@demonc',
+                        'OhShell@demonc',
                         0,
                         _('Caffeine: evitar que el equipo se suspenda o entre en reposo'),
                         12,
@@ -3076,6 +3657,17 @@ export default class WaveTopBarExtension extends Extension {
                 this._caffeineCookie = null;
             }
             this._caffeineActive = false;
+        }
+
+        // Only persist when the requested state was actually reached; failed
+        // inhibits must not overwrite the user's saved preference.
+        if (persist && active === this._caffeineActive) {
+            try {
+                if (this._settings.get_boolean('caffeine-enabled') !== this._caffeineActive)
+                    this._settings.set_boolean('caffeine-enabled', this._caffeineActive);
+            } catch (e) {
+                // ignore settings errors
+            }
         }
 
         this._updateTrayCaffeineButton();
@@ -3579,11 +4171,17 @@ export default class WaveTopBarExtension extends Extension {
     }
 
     _rebuildTrayIcons() {
-        if (!this._trayExpandedBox)
+        if (!this._isEnabled || !this._trayExpandedBox)
             return;
 
         const wasExpanded = this._trayExpanded;
-        this._trayExpandedBox.destroy_all_children();
+        try {
+            this._trayExpandedBox.destroy_all_children();
+        } catch (e) {
+            // The tray actor was already disposed (e.g. during shell shutdown).
+            this._trayExpandedBox = null;
+            return;
+        }
 
         this._trayCaffeineBtn = this._createCaffeineTrayButton();
         this._trayExpandedBox.add_child(this._trayCaffeineBtn);
@@ -6218,19 +6816,9 @@ export default class WaveTopBarExtension extends Extension {
         const menu = new PopupMenu.PopupMenu(this._contextAnchor, 0.5, St.Side.TOP);
         this._contextMenu = menu;
 
-        const header = new PopupMenu.PopupMenuItem(_('Wave Top Bar'), { reactive: false });
-        menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
-        const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración de MyTopBar...'));
+        const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración'));
         prefsItem.connect('activate', () => this._openPreferences());
         menu.addMenuItem(prefsItem);
-
-        const sysSettingsItem = new PopupMenu.PopupMenuItem(_('Configuración del Sistema...'));
-        sysSettingsItem.connect('activate', () => {
-            GLib.spawn_command_line_async('gnome-control-center');
-        });
-        menu.addMenuItem(sysSettingsItem);
 
         menu.connect('destroy', () => {
             if (this._contextMenu === menu)
@@ -6248,7 +6836,7 @@ export default class WaveTopBarExtension extends Extension {
         try {
             this.openPreferences();
         } catch (e) {
-            GLib.spawn_command_line_async('gnome-extensions prefs MyTopBar@demonc');
+            GLib.spawn_command_line_async('gnome-extensions prefs OhShell@demonc');
         }
     }
 
@@ -6621,6 +7209,11 @@ export default class WaveTopBarExtension extends Extension {
             GLib.source_remove(this._wifiThroughputTimerId);
             this._wifiThroughputTimerId = 0;
         }
+        if (this._ethRefreshTimerId) {
+            GLib.source_remove(this._ethRefreshTimerId);
+            this._ethRefreshTimerId = 0;
+        }
+        this._ethernetRefresh = null;
 
         if (this._systemMenu) {
             this._systemMenu.close();
@@ -7149,6 +7742,8 @@ export default class WaveTopBarExtension extends Extension {
     }
 
     disable() {
+        this._isEnabled = false;
+
         if (this.enableUnredirect != null) {
             global.compositor.enable_unredirect = this.enableUnredirect;
             this.enableUnredirect = null;
@@ -7232,9 +7827,17 @@ export default class WaveTopBarExtension extends Extension {
         this._volumeBtn = null;
         this._volumeIcon = null;
 
-        // Teardown tray & release Caffeine inhibitor
+        // Cancel any pending Caffeine restore retry and inhibitor watcher.
+        if (this._caffeineRestoreTimeoutId) {
+            GLib.source_remove(this._caffeineRestoreTimeoutId);
+            this._caffeineRestoreTimeoutId = 0;
+        }
+        this._teardownCaffeineWatcher();
+
+        // Teardown tray & release Caffeine inhibitor without clearing the
+        // persisted preference, so Caffeine is restored on next enable/login.
         if (this._caffeineActive || this._caffeineCookie !== null) {
-            try { this._setCaffeine(false); } catch (e) {}
+            try { this._setCaffeine(false, false); } catch (e) {}
         }
         if (this._trayTracker) {
             this._trayTracker.destroy();

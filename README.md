@@ -1,137 +1,88 @@
-# Demonc Extensions Suite 🌊🖥️
+# OhShell — Fedora Linux + GNOME 🌊🖥️
 
-A collection of modern, elegant, and high-performance extensions for **GNOME Shell** (compatible with GNOME 45, 46, 47, 48, 49, 50, and 51) on both **Wayland** and **X11**.
+Modern, macOS-inspired extension and personalization suite for **GNOME Shell** (45–51) on **Fedora Linux**, on both **Wayland** and **X11**.
 
-This suite transforms your GNOME desktop into a fluid and intuitive workspace inspired by macOS aesthetics and workflow, providing a sleek utility-packed top bar (**MyTopBar**) and an interactive dock with a fluid wave magnification effect (**MyDock**).
+**OhShell** is a single unified extension (`OhShell@demonc`) that combines a sleek top bar, a dock with fluid wave magnification, and desktop widgets, all managed from one preferences window with **TopBar**, **Dock**, and **Widgets** pages.
+
+> This is the **Fedora Linux** branch (`main`). For the Arch Linux version, see the `arch` branch.
 
 ---
 
-## ⚡ Quick One-Line Installation (via curl)
+## 📦 Requirements (Fedora Linux + GNOME)
 
-Install or update the entire suite directly from your terminal **without needing to clone or download the repository manually**:
+Fedora Workstation (or Fedora with the GNOME desktop) already ships GNOME. Make sure the basic tools are available:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/install.sh | bash
+sudo dnf install -y gnome-shell glib2 python3 git curl xdg-user-dirs
 ```
 
-The installer will prompt an interactive menu in your terminal so you can choose which components to install.
+The installer uses `glib-compile-schemas`, `gsettings`, `python3`, and `gnome-extensions`; `install.sh` checks and installs missing Fedora packages automatically with `dnf` when possible.
 
 ---
 
-## 📦 Included Extensions
+## ⚡ Install OhShell
 
-### 1. [MyTopBar](MyTopBar/) (`MyTopBar@demonc`)
-Minimalist and modern top bar with translucent acrylic glassmorphism aesthetics.
-
-- **Automatic Theme Detection**: Automatically detects system dark or light color scheme (`org.gnome.desktop.interface color-scheme`), seamlessly updating background tint, typography contrast, borders, and icons in real time.
-- **System Menu**: Sleek system menu with customizable logo selector (Fedora, Apple, GNOME, etc.).
-- **Active Application**: Live window tracking displaying active app name and title.
-- **Smart Auto-Hide**: Automatically hides when maximized or fullscreen windows are active and reveals when moving cursor to the top edge. Cleanly handles minimized and background windows without unexpected popups.
-- **Workspace Overview Integration**: Smoothly fades out during GNOME Workspaces and Applications grid.
-- **Workspace Indicator**: Compact icon plus the number of workspaces in use, updated live with GNOME's dynamic workspaces.
-- **Centered Clock & Calendar**: Customizable time and date formatting with direct native calendar integration.
-- **Spotlight Search**: Fast integrated file and application search available from the top-bar search button.
-- **Hardware Controls**: Interactive indicators for Wi-Fi, Bluetooth, Power Profiles, and high-definition Cairo battery graphics.
-- **Floating Mode**: Optional floating top bar with rounded corners and margins.
-
-### 2. [MyDock](MyDock/) (`MyDock@demonc`)
-Compact macOS-style dock with fluid wave magnification animation.
-
-- **Fluid Wave Effect**: Smooth, hardware-accelerated magnification wave as the mouse glides across apps.
-- **Automatic Theme Detection**: Dynamic adaptation between dark and light frosted glass based on system theme.
-- **Smart Auto-Hide**: Edge-triggered reveal (`pointerTracker`) when maximized or fullscreen windows are active.
-- **App Drawer**: Grid button at the beginning of the dock to open GNOME's application launcher.
-- **Favorite & Running Apps**: Pinned favorites and running apps with focused/running indicator dots, minimize, and restore support.
-- **Window Previews**: Left-click (or Alt+click) an app with multiple windows to open a horizontal preview strip with compact live thumbnails, a clear focus highlight on the active window, and an “x” button to close each window.
-- **Mounted Volumes**: Automatic detection of external USB drives and disks with one-click unmount/eject.
-- **Integrated Trash Bin**: Live empty and full trash status with direct file manager access.
-- **Dash Replacement**: Cleanly replaces the default GNOME Overview dash.
-
----
-
-## 🚀 System Requirements
-
-- **Desktop Environment**: GNOME Shell 45 to 51 (Fedora, Arch Linux, Ubuntu 23.10+, Debian Sid, openSUSE, etc.).
-- **Display Server**: Compatible with both **Wayland** (recommended) and **X11**.
-- **Standard Dependencies**:
-  - `glib2` / `glib-compile-schemas` (for compiling GSettings schemas).
-  - `gnome-extensions` CLI (for real-time extension enabling and reloading).
-  - `python3` (for GSettings list management).
-
----
-
-## 📥 Local Installation
-
-If you prefer to clone or download the repository locally:
+### From GitHub (branch `main`)
 
 ```bash
-git clone https://github.com/MrDemonc/Fedora-Extensions.git
-cd Fedora-Extensions
+curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Customization/main/install.sh | bash
+```
+
+### Local clone
+
+```bash
+git clone https://github.com/MrDemonc/Fedora-Customization.git
+cd Fedora-Customization
 ./install.sh
 ```
 
-### Master Installer Options (`install.sh`)
+### Installer options
 
-Running `./install.sh` without arguments launches an interactive selection menu:
 ```text
 What would you like to do?
-  1) Install both extensions (MyTopBar + MyDock) [Recommended]
-  2) Install MyTopBar only (Top bar)
-  3) Install MyDock only (Bottom dock)
-  4) Uninstall extensions
-  5) Exit
+  1) Install/update OhShell (TopBar + Dock + Widgets) [Recommended]
+  2) Uninstall OhShell
+  3) Exit
 ```
 
-You can also pass arguments directly for automated scripts:
+CLI usage:
+
 ```bash
-# Install both extensions (MyTopBar + MyDock)
-./install.sh all
-
-# Install MyTopBar only
-./install.sh topbar
-
-# Install MyDock only
-./install.sh dock
-
-# Uninstall both extensions
-./install.sh uninstall
+./install.sh install      # install/update OhShell
+./install.sh uninstall    # uninstall OhShell (also removes old MyTopBar/MyDock)
 ```
+
+The installer migrates existing MyTopBar/MyDock GSettings values when present, removes the old extensions, and enables `OhShell@demonc`. On Wayland, **log out and back in** after the first installation so GNOME Shell discovers the new extension UUID.
 
 ---
 
 ## 🎨 Fedora Personalization (`fedora-setup.sh`)
 
-`fedora-setup.sh` is a companion script that prepares a fresh **Fedora + GNOME** desktop. It is safe to re-run and backs up files before replacing them.
+`fedora-setup.sh` turns a fresh **Fedora + GNOME** installation into a comfortable daily driver. It is safe to re-run and backs up files before replacing them.
 
 ```bash
 # Interactive menu
 ./fedora-setup.sh
 
-# Or run everything automatically
+# Run everything automatically
 ./fedora-setup.sh all
 
-# Run it without cloning the repository
-curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Extensions/main/fedora-setup.sh | bash
+# Or without cloning the repository
+curl -fsSL https://raw.githubusercontent.com/MrDemonc/Fedora-Customization/main/fedora-setup.sh | bash
 ```
 
 What it does:
 
-- **Checks the current GNOME extensions** (state and GNOME Shell compatibility), and offers to install/update `MyTopBar` + `MyDock` when they are missing.
-- **Papirus-Dark icons** via `papirus-icon-theme`, with an upstream fallback and automatic `prefer-dark` color scheme.
-- **Bibata Modern Ice cursor**: modern cursor theme installed in `~/.local/share/icons` and applied system-wide.
-- **Interface scale**: reduces GNOME's text scale to `0.9` and cursor size to 22, useful on smaller or low-DPI screens. Revert with `./fedora-setup.sh scale-reset`. While the text scale is not `1.0`, the script also adds a user-level Ardia launcher that forces Chromium's scale to `1x`; this works around [Ardia #7499](https://github.com/ardia-browser/ardia/issues/7499), where Wayland pages are cropped and leave black strips on the right and bottom. The workaround is removed automatically by `scale-reset`.
-- **Wallpapers**: copies the repository's `wallpapers/` folder to `~/Pictures/wallpaper` (localized as `~/Imágenes/wallpaper` on Spanish systems) and sets the file named `Default.*` as the desktop background.
-- **JetBrainsMono Nerd Font v3.5.1** from the official Nerd Fonts release, installed in `~/.local/share/fonts`. It is used **only by the terminal**, in **Bold 10 pt** (Ptyxis, GNOME Terminal and kitty); the desktop monospace font is left untouched.
-- **3D animated Fedora logo**: installs Fastfetch 2.72.0 in `~/.local/bin` for the static config/logo source, builds [`areofyl/fetch`](https://github.com/areofyl/fetch) from source, and writes a minimalist `~/.config/fetch/config`. Run `fetch` (or the `ff3d` alias in a new terminal) for the full Fedora logo spinning in true 3D (any key stops it); `fastfetch` remains available for a static frame.
-- **Super opens the application grid** instead of the workspace overview. This uses the small [`Start Overlay in Application View`](https://extensions.gnome.org/extension/5040/start-overlay-in-application-view/) extension, because GNOME cannot bind a modifier-only key through GSettings.
-- **Super+Space opens the workspace overview** (the view Super used to open). Keyboard/input-method switching moves to `Ctrl+Space`. GNOME's original dynamic workspaces, Quick Settings on `Super+S`, and `Super+number` dash/dock shortcuts are preserved.
-- **Omarchy-inspired shell**:
-  - [Starship](https://starship.rs/) prompt with Omarchy's theme.
-  - Persistent command history shared between terminals, with arrow-key prefix search.
-  - Case-insensitive file/directory completion and globbing.
-  - Tab completion that cycles through candidates.
-  - Omarchy aliases (`..`, `...`, `....`, eza `ls`, git shortcuts, `mkcd`, `ff`, `open`...).
-  - `fzf`, `zoxide`, `eza`, `bat`, `ripgrep` and `fd` integrations.
+- **GNOME extensions check:** reports installed extensions and shell compatibility, offers to install/update OhShell when missing.
+- **Papirus-Dark icons** via the Fedora `papirus-icon-theme` package, with upstream fallback and automatic `prefer-dark` color scheme.
+- **Bibata Modern Ice cursor:** installs the cursor theme in `~/.local/share/icons` and applies it system-wide.
+- **Interface scale:** reduces GNOME's text scale to `0.9` and cursor size to 22 for smaller/low-DPI screens. Revert with `./fedora-setup.sh scale-reset`. Also installs the optional Ardia Chromium scale workaround when Ardia is present.
+- **Wallpapers:** copies `wallpapers/` to `~/Pictures/wallpaper` (localized to `~/Imágenes/wallpaper` on Spanish systems) and sets `Default.*` as the background.
+- **JetBrainsMono Nerd Font v3.5.1** from Nerd Fonts releases, exported in `~/.local/share/fonts` and configured for the terminal only (Ptyxis, GNOME Terminal and kitty) in Bold 10 pt.
+- **Fastfetch + 3D Fedora logo:** installs Fastfetch 2.72.0 in `~/.local/bin` with an animated Fedora logo config, and builds [`areofyl/fetch`](https://github.com/areofyl/fetch) from source (needs `gcc`, `make`, `git`) for the full 3D Fedora animation. Run `fetch`/`ff3d` in a new terminal.
+- **Super opens the application grid** using the [`Start Overlay in Application View`](https://extensions.gnome.org/extension/5040/start-overlay-in-application-view/) extension.
+- **Super+Space opens the workspace overview**; input/keyboard layout switching moves to `Ctrl+Space`. Dynamic workspaces, `Super+S` Quick Settings and `Super+number` shortcuts are preserved.
+- **Omarchy-inspired shell:** Starship prompt, persistent shared Bash history, case-insensitive completion, aliases, `fzf`, `zoxide`, `eza`, `bat`, `ripgrep` and `fd`.
 
 Commands:
 
@@ -149,50 +100,80 @@ Commands:
 ./fedora-setup.sh restore        # Restore GNOME keybindings
 ```
 
-The keybinding changes can be undone with `./fedora-setup.sh restore`. The first time the application-view extension is installed, **log out and back in** so GNOME Shell loads it. Shell files live in `~/.bashrc.d/` and `~/.config/starship.toml`; the Readline settings are added inside a clearly marked block in `~/.inputrc`. Terminal fonts are written to Ptyxis' GSettings, GNOME Terminal profiles and `~/.config/kitty/kitty.conf`.
+---
+
+## ✨ Features (OhShell)
+
+### TopBar
+- **Fedora Linux system menu** (left) with settings, lock, logout, suspend, reboot and power options.
+- **Automatic light/dark theme detection** and translucent acrylic glass styling.
+- **Active application** indicator and window menu.
+- **Smart auto-hide** on fullscreen/maximized windows with top-edge reveal.
+- **Spotlight search** for files, folders and applications.
+- **Wi-Fi, Bluetooth, Volume, Battery** (icon only with battery menu) and **Control Center**.
+- **Ethernet menu section** (toggleable in preferences): connection status, connect/disconnect, live details (IP, gateway, DNS, link speed, MAC), saved wired profiles (connect/delete) and direct access to network settings.
+- **Clock / date / Notification Center** unified in one macOS-style menu.
+- **Tray** chevron that expands inline on hover with Caffeine toggle and background app icons; clicking an app shows its available actions (show/open, new window, close). The **Caffeine state is remembered** across logout, reboot and extension reloads.
+- **Media controls** with MPRIS album art, progress and playback controls.
+
+### Dock
+- **Fluid wave magnification** on hover and a **macOS-style bounce** when an icon is pressed to open it.
+- **Circular user avatar** (can be hidden from settings) next to the Applications launcher.
+- **Pinned favorites and running apps**, with indicators, minimize/restore and multi-window previews.
+- **Mounted volumes** and **integrated Trash** with live state.
+- **Overview dash replacement** and optional fullscreen/maximized auto-hide.
+- **Configurable appearance:** icon size, wave radius, blur, colors, opacity, border radius and margins.
+
+### Desktop Widgets
+- **System Monitor:** CPU, GPU, RAM and disk usage with live metrics.
+- **Calendar:** monthly calendar with today highlighted.
+- **Weather:** current temperature, condition, humidity and wind (auto-location via `wttr.in`).
+- **Images widget:** add multiple images, automatic slideshow with configurable interval, moves by dragging from the center and resizes from any of its **four corner handles**.
+- **Transparency toggle** for glass vs. solid widget backgrounds.
+- Widgets can be dragged freely around the desktop with snapping/alignment to edges and other widgets, and their positions are persisted in GSettings.
 
 ---
 
-## ⚙️ Configuration & Preferences
+## ⚙️ Preferences
 
-Open the graphical settings panels anytime with:
+Open OhShell settings:
 
-- **MyTopBar Preferences**:
-  ```bash
-  gnome-extensions prefs MyTopBar@demonc
-  ```
-- **MyDock Preferences**:
-  ```bash
-  gnome-extensions prefs MyDock@demonc
-  ```
-- Or simply **right-click** directly on the Top Bar or Dock background to access settings.
+```bash
+gnome-extensions prefs OhShell@demonc
+```
+
+Pages:
+
+- **TopBar** — appearance, bar height/opacity/color, blur, behavior and visible elements, clock format.
+- **Dock** — icon size, wave magnification, colors, blur, opacity, elements and pinned applications manager, show/hide user avatar.
+- **Widgets** — transparency, system monitor, calendar, weather, images widget (add/remove multiple images, slideshow interval).
+
+You can also right-click the top bar or dock background and choose **Configuración**.
 
 ---
 
 ## 🛠️ Repository Structure
 
 ```text
-Demonc-extencions/
-├── README.md              # Main suite documentation
-├── install.sh             # Unified master installer (interactive / CLI / curl)
-├── fedora-setup.sh        # Fedora/GNOME personalization helper (fonts, icons, wallpaper, keybindings, shell)
-├── wallpapers/            # Wallpaper source folder (Default.* is applied as background)
-├── .gitignore             # Temporary files and compiled schemas exclusion
-├── MyTopBar/              # MyTopBar source code
-│   ├── extension.js       # Core top bar logic
-│   ├── prefs.js           # GTK4 / Libadwaita preferences panel
-│   ├── pointerTracker.js  # Cursor edge proximity tracker
-│   ├── stylesheet.css     # CSS styling
-│   ├── metadata.json      # Metadata and supported shell versions
-│   ├── assets/            # Vector icons and distribution logos
-│   └── schemas/           # GSettings XML schema (org.gnome.shell.extensions.mytopbar)
-└── MyDock/                # MyDock source code
-    ├── extension.js       # Core dock logic and wave physics
-    ├── prefs.js           # GTK4 / Libadwaita preferences panel
-    ├── pointerTracker.js  # Cursor edge proximity tracker
-    ├── stylesheet.css     # CSS styling
-    ├── metadata.json      # Metadata and supported shell versions
-    └── schemas/           # GSettings XML schema (org.gnome.shell.extensions.mydock)
+Fedora-Customization/        # branch: main
+├── README.md                # Fedora Linux + GNOME documentation
+├── install.sh               # OhShell installer (Fedora-aware, local/curl)
+├── fedora-setup.sh          # Fedora GNOME personalization helper
+├── wallpapers/              # Wallpaper source folder (Default.* applied)
+├── User Picture/            # Default reference user avatar
+├── .gitignore
+└── OhShell/                 # Unified OhShell GNOME extension
+    ├── extension.js         # Entry point enabling TopBar + Dock + Widgets
+    ├── topBar.js            # Top bar logic
+    ├── dock.js              # Dock logic and wave physics
+    ├── widgets.js           # Desktop widgets
+    ├── prefs.js             # Adwaita preferences (TopBar / Dock / Widgets)
+    ├── pointerTracker.js    # Cursor edge proximity tracker
+    ├── qr_helper.py         # Wi-Fi QR helper
+    ├── assets/              # Fedora logo and symbolic SVG icons
+    ├── schemas/             # GSettings schema (org.gnome.shell.extensions.ohshell)
+    ├── stylesheet.css       # Combined styling
+    └── metadata.json        # Extension metadata (OhShell@demonc)
 ```
 
 ---
@@ -200,10 +181,8 @@ Demonc-extencions/
 ## 👤 Author
 
 - **demonc**
-- Repository: [Fedora-Extensions](https://github.com/MrDemonc/Fedora-Extensions)
-
----
+- Repository: [Fedora-Customization](https://github.com/MrDemonc/Fedora-Customization)
 
 ## 📄 License
 
-This project is licensed under the GPL-3.0 License (GNU General Public License v3.0).
+GPL-3.0 (GNU General Public License v3.0).

@@ -14,7 +14,7 @@ import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+import { gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as AppFavorites from 'resource:///org/gnome/shell/ui/appFavorites.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -467,7 +467,17 @@ function handleAppClick(app, item) {
     }
 }
 
-export default class MacWaveDockExtension extends Extension {
+export default class OhShellDock {
+    constructor(extension) {
+        this._extension = extension;
+        this.path = extension.path;
+        this._settings = extension.getSettings();
+    }
+
+    openPreferences() {
+        this._extension.openPreferences();
+    }
+
     enable() {
         try {
             this.enableUnredirect = global.compositor.enable_unredirect;
@@ -476,7 +486,6 @@ export default class MacWaveDockExtension extends Extension {
             console.warn('[MacWaveDock] Could not disable unredirect:', e);
         }
 
-        this._settings = this.getSettings();
         this._items = [];
         this._contextMenu = null;
         this._blurEffect = null;
@@ -490,6 +499,8 @@ export default class MacWaveDockExtension extends Extension {
         this._hideDebounceId = 0;
         this._checkDebounceId = 0;
         this._rebuildTimeoutId = 0;
+        this._lastDockStructure = '';
+        this._bounceUntil = 0;
         this._tooltipItem = null;
         this._tooltipSize = null;
         this._focusWin = null;
@@ -703,6 +714,9 @@ export default class MacWaveDockExtension extends Extension {
                 this._buildDock();
             },
             'changed::show-apps-drawer', () => {
+                this._buildDock();
+            },
+            'changed::show-user-avatar', () => {
                 this._buildDock();
             },
             'changed::show-mounts', () => {
@@ -1305,8 +1319,110 @@ export default class MacWaveDockExtension extends Extension {
 
         this._rebuildTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
             this._rebuildTimeoutId = 0;
-            this._buildDock();
+            this._rebuildDockIfNeeded();
             return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _rebuildDockIfNeeded() {
+        if (!this._dockBox)
+            return;
+
+        // If an icon bounce is still running, wait for it to finish before
+        // rebuilding the dock so the animation is not cut short.
+        const now = GLib.get_monotonic_time() / 1000;
+        if (this._bounceUntil && now < this._bounceUntil) {
+            const delay = Math.max(16, Math.ceil(this._bounceUntil - now));
+            this._rebuildTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delay, () => {
+                this._rebuildTimeoutId = 0;
+                this._rebuildDockIfNeeded();
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+
+        // Only rebuild when the visible dock structure actually changed.
+        // App launches or focus changes should not destroy/recreate icons.
+        if (this._computeDockStructure() === this._lastDockStructure) {
+            this._updateRunningDots();
+            this._updateSeparators();
+            this._updateTrashIcon();
+            this._updatePosition();
+            return;
+        }
+
+        this._buildDock();
+    }
+
+    _getUnpinnedRunningApps(favoriteApps = null) {
+        const favoritesManager = AppFavorites.getAppFavorites();
+        const favApps = favoriteApps || favoritesManager.getFavorites();
+        const appSystem = Shell.AppSystem.get_default();
+
+        const doesAppMatchAnyFavorite = app => {
+            if (!app)
+                return false;
+
+            const id = app.get_id?.();
+            if (id && favoritesManager.isFavorite(id))
+                return true;
+
+            return favApps.some(favorite => appsReferToSameApp(app, favorite));
+        };
+
+        const seenRunningApps = [];
+        return appSystem.get_running().filter(app => {
+            const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
+            const hasWins = (app.get_windows?.()?.length || 0) > 0;
+            if (!appInfo && !hasWins)
+                return false;
+
+            // Never add a second icon for an app that is already pinned.
+            if (doesAppMatchAnyFavorite(app))
+                return false;
+            if (!appInfo || !appInfo.should_show())
+                return false;
+
+            // And never add the same running app twice (different wrappers).
+            if (seenRunningApps.some(other => appsReferToSameApp(app, other)))
+                return false;
+
+            seenRunningApps.push(app);
+            return true;
+        });
+    }
+
+    _getDisplayedMounts() {
+        if (!this._volumeMonitor)
+            return [];
+
+        return this._volumeMonitor.get_mounts().filter(m => {
+            if (m.is_shadowed())
+                return false;
+            const drive = m.get_drive() || m.get_volume()?.get_drive();
+            const canUnmount = m.can_unmount() || m.can_eject();
+            const isRemovable = drive ? (drive.is_removable() || drive.is_media_removable()) : canUnmount;
+            return canUnmount || isRemovable;
+        });
+    }
+
+    _computeDockStructure() {
+        const favoritesManager = AppFavorites.getAppFavorites();
+        const favoriteApps = favoritesManager.getFavorites();
+        const idOf = actor => actor?.get_id?.() ?? actor?.get_name?.() ?? '';
+        const mounts = this._settings.get_boolean('show-mounts')
+            ? this._getDisplayedMounts()
+            : [];
+
+        return JSON.stringify({
+            avatar: this._settings.get_boolean('show-user-avatar'),
+            drawer: this._settings.get_boolean('show-apps-drawer'),
+            favorites: favoriteApps.map(idOf),
+            running: this._settings.get_boolean('show-running')
+                ? this._getUnpinnedRunningApps(favoriteApps).map(idOf)
+                : [],
+            mounts: mounts.map(m => `${m.get_name()}|${m.get_root()?.get_uri?.() ?? ''}`),
+            trash: this._settings.get_boolean('show-trash'),
         });
     }
 
@@ -1339,13 +1455,14 @@ export default class MacWaveDockExtension extends Extension {
         const favoritesManager = AppFavorites.getAppFavorites();
         const favoriteApps = favoritesManager.getFavorites();
         const baseIconSize = this._iconSize;
-        const appSystem = Shell.AppSystem.get_default();
         const isLightMode = this._isLightMode();
 
         // 0. User Avatar (left of the Applications launcher)
-        const userAvatarItem = this._createUserAvatarItem(baseIconSize);
-        this._dockBox.add_child(userAvatarItem);
-        this._items.push(userAvatarItem);
+        if (this._settings.get_boolean('show-user-avatar')) {
+            const userAvatarItem = this._createUserAvatarItem(baseIconSize);
+            this._dockBox.add_child(userAvatarItem);
+            this._items.push(userAvatarItem);
+        }
 
         // 1. Applications Drawer / Grid launcher (if enabled, placed at start)
         if (this._settings.get_boolean('show-apps-drawer')) {
@@ -1363,39 +1480,7 @@ export default class MacWaveDockExtension extends Extension {
 
         // 3. Running Apps not in favorites (if enabled)
         if (this._settings.get_boolean('show-running')) {
-            const running = appSystem.get_running();
-
-            const doesAppMatchAnyFavorite = app => {
-                if (!app)
-                    return false;
-
-                const id = app.get_id?.();
-                if (id && favoritesManager.isFavorite(id))
-                    return true;
-
-                return favoriteApps.some(favorite => appsReferToSameApp(app, favorite));
-            };
-
-            const seenRunningApps = [];
-            const unpinnedRunning = running.filter(app => {
-                const appInfo = app.app_info || (typeof app.get_app_info === 'function' ? app.get_app_info() : null);
-                const hasWins = (app.get_windows?.()?.length || 0) > 0;
-                if (!appInfo && !hasWins)
-                    return false;
-
-                // Never add a second icon for an app that is already pinned.
-                if (doesAppMatchAnyFavorite(app))
-                    return false;
-                if (!appInfo || !appInfo.should_show())
-                    return false;
-
-                // And never add the same running app twice (different wrappers).
-                if (seenRunningApps.some(other => appsReferToSameApp(app, other)))
-                    return false;
-
-                seenRunningApps.push(app);
-                return true;
-            });
+            const unpinnedRunning = this._getUnpinnedRunningApps(favoriteApps);
 
             if (unpinnedRunning.length > 0 && (favoriteApps.length > 0 || this._items.length > 0)) {
                 this._dockBox.add_child(this._createSeparator(isLightMode));
@@ -1410,14 +1495,7 @@ export default class MacWaveDockExtension extends Extension {
 
         // 4. Mounted Volumes & Removable Media (if enabled)
         if (this._settings.get_boolean('show-mounts') && this._volumeMonitor) {
-            const mounts = this._volumeMonitor.get_mounts().filter(m => {
-                if (m.is_shadowed())
-                    return false;
-                const drive = m.get_drive() || m.get_volume()?.get_drive();
-                const canUnmount = m.can_unmount() || m.can_eject();
-                const isRemovable = drive ? (drive.is_removable() || drive.is_media_removable()) : canUnmount;
-                return canUnmount || isRemovable;
-            });
+            const mounts = this._getDisplayedMounts();
 
             if (mounts.length > 0) {
                 this._dockBox.add_child(this._createSeparator(isLightMode));
@@ -1438,6 +1516,7 @@ export default class MacWaveDockExtension extends Extension {
             this._items.push(trashItem);
         }
 
+        this._lastDockStructure = this._computeDockStructure();
         this._updateRunningDots();
         this._updateDockTheme();
 
@@ -1532,6 +1611,7 @@ export default class MacWaveDockExtension extends Extension {
         item.set_child(itemBox);
 
         item.connect('clicked', () => {
+            this._bounceItem(item);
             if (Main.overview.visible)
                 Main.overview.hide();
             GLib.spawn_command_line_async('gnome-control-center');
@@ -1584,6 +1664,7 @@ export default class MacWaveDockExtension extends Extension {
         item.set_child(itemBox);
 
         item.connect('clicked', () => {
+            this._bounceItem(item);
             this._toggleAppDrawer();
         });
 
@@ -1635,6 +1716,7 @@ export default class MacWaveDockExtension extends Extension {
         item.set_child(itemBox);
 
         item.connect('clicked', () => {
+            this._bounceItem(item);
             if (Main.overview.visible)
                 Main.overview.hide();
             Gio.AppInfo.launch_default_for_uri(mount.get_root().get_uri(), global.create_app_launch_context(0, -1));
@@ -1729,10 +1811,6 @@ export default class MacWaveDockExtension extends Extension {
         this._menuManager.addMenu(menu);
         Main.uiGroup.add_child(menu.actor);
 
-        const header = new PopupMenu.PopupMenuItem(_('Mac Wave Dock'), { reactive: false });
-        menu.addMenuItem(header);
-        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
-
         const prefsItem = new PopupMenu.PopupMenuItem(_('Configuración'));
         prefsItem.connect('activate', () => this._openPreferencesWindow());
         menu.addMenuItem(prefsItem);
@@ -1756,7 +1834,7 @@ export default class MacWaveDockExtension extends Extension {
         try {
             this.openPreferences();
         } catch (e) {
-            GLib.spawn_command_line_async('gnome-extensions prefs MyDock@demonc');
+            GLib.spawn_command_line_async('gnome-extensions prefs OhShell@demonc');
         }
     }
 
@@ -1817,6 +1895,9 @@ export default class MacWaveDockExtension extends Extension {
                 item._suppressClick = false;
                 return;
             }
+
+            this._bounceItem(item);
+
             if (Main.overview.visible)
                 Main.overview.hide();
 
@@ -1851,6 +1932,7 @@ export default class MacWaveDockExtension extends Extension {
             // for users used to the old shortcut.
             if (btn === 1 && altPressed) {
                 item._suppressClick = true;
+                this._bounceItem(item);
                 const windows = getWindowsForApp(app, item);
                 if (windows.length > 0)
                     this._toggleWindowPreview(item, app);
@@ -1920,6 +2002,7 @@ export default class MacWaveDockExtension extends Extension {
         this._updateTrashIcon();
 
         item.connect('clicked', () => {
+            this._bounceItem(item);
             if (Main.overview.visible)
                 Main.overview.hide();
             Gio.AppInfo.launch_default_for_uri('trash:///', global.create_app_launch_context(0, -1));
@@ -2036,6 +2119,44 @@ export default class MacWaveDockExtension extends Extension {
             this._showTooltip(closestItem);
         } else {
             this._hideTooltip();
+        }
+    }
+
+    _bounceItem(item) {
+        if (!item || DND.dragInProgress)
+            return;
+
+        try {
+            if (!item.get_parent())
+                return;
+
+            item.remove_all_transitions();
+            this._bounceUntil = GLib.get_monotonic_time() / 1000 + 730;
+            const bounceHeight = Math.max(10, Math.round((this._iconSize || 40) * 0.45));
+            const fallMode = Clutter.AnimationMode.EASE_OUT_BOUNCE ??
+                Clutter.AnimationMode.EASE_OUT_QUAD;
+
+            item.translation_y = 0;
+            item.ease({
+                translation_y: -bounceHeight,
+                duration: 160,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    try {
+                        if (!item || !item.get_parent())
+                            return;
+                        item.ease({
+                            translation_y: 0,
+                            duration: 520,
+                            mode: fallMode,
+                        });
+                    } catch (e) {
+                        // Ignore disposed actors
+                    }
+                },
+            });
+        } catch (e) {
+            // Ignore disposed actors
         }
     }
 
